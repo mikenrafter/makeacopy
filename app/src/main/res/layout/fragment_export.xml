@@ -63,7 +63,7 @@
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
             android:visibility="gone"
-            app:layout_constraintTop_toBottomOf="@id/document_preview"
+            app:layout_constraintTop_toBottomOf="@id/document_dimensions"
             app:layout_constraintBottom_toTopOf="@id/pages_actions_row"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent">

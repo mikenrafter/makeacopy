@@ -29,10 +29,27 @@
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:layout_marginTop="16dp"
-            android:layout_marginBottom="8dp"
+            android:layout_marginBottom="4dp"
             android:scaleType="fitCenter"
             android:contentDescription="@string/document_preview"
             app:layout_constraintTop_toBottomOf="@id/text_export"
+            app:layout_constraintBottom_toTopOf="@+id/document_dimensions"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Document Dimensions Display -->
+    <TextView
+            android:id="@+id/document_dimensions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:textAlignment="center"
+            android:textSize="12sp"
+            android:textColor="?android:textColorSecondary"
+            android:visibility="gone"
+            app:layout_constraintTop_toBottomOf="@id/document_preview"
             app:layout_constraintBottom_toTopOf="@+id/pages_container"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent" />

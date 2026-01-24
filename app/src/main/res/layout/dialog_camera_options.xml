@@ -32,6 +32,57 @@
         android:layout_height="wrap_content"
         android:text="@string/accessibility_mode_label" />
 
+    <CheckBox
+        android:id="@+id/dialog_checkbox_show_dimensions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/show_doc_dimensions" />
+
+    <!-- Target Document Size Section -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/target_doc_size_label"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="4dp">
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginEnd="8dp"
+            android:hint="@string/target_doc_width_hint">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/dialog_input_target_width"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:hint="@string/target_doc_height_hint">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/dialog_input_target_height"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+    </LinearLayout>
+
     <!-- Share logs button placed directly under the options (de-emphasized) -->
     <Button
         android:id="@+id/button_share_logs"

@@ -163,6 +163,33 @@ public class ExportFragment extends Fragment {
         Bitmap out = de.schliweb.makeacopy.utils.BitmapUtils.processForPreview(source, ctx);
         binding.documentPreview.setImageBitmap(out);
         binding.documentPreview.setVisibility(View.VISIBLE);
+        
+        // Update document dimensions display if enabled in settings
+        updateDocumentDimensions(source.getWidth(), source.getHeight());
+    }
+    
+    /**
+     * Updates the document dimensions TextView based on settings.
+     * Shows dimensions if the setting is enabled.
+     */
+    private void updateDocumentDimensions(int width, int height) {
+        if (binding == null) return;
+        Context ctx = getContext();
+        if (ctx == null) return;
+        
+        android.content.SharedPreferences prefs = 
+                ctx.getSharedPreferences("export_options", Context.MODE_PRIVATE);
+        boolean showDimensions = prefs.getBoolean(
+                de.schliweb.makeacopy.ui.camera.CameraOptionsDialogFragment.BUNDLE_SHOW_DIMENSIONS, 
+                false);
+        
+        if (showDimensions && width > 0 && height > 0) {
+            String dimensionsText = ctx.getString(R.string.doc_dimensions_format, width, height);
+            binding.documentDimensions.setText(dimensionsText);
+            binding.documentDimensions.setVisibility(View.VISIBLE);
+        } else {
+            binding.documentDimensions.setVisibility(View.GONE);
+        }
     }
 
     private void renderPreviewFromCurrent() {

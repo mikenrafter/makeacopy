@@ -30,6 +30,9 @@ public class CameraOptionsDialogFragment extends DialogFragment {
     public static final String BUNDLE_ANALYSIS_ENABLED = "analysis_enabled";
     public static final String BUNDLE_SKIP_CROPPING = "skip_cropping";
     public static final String BUNDLE_ACCESSIBILITY_MODE = "accessibility_mode";
+    public static final String BUNDLE_SHOW_DIMENSIONS = "show_dimensions";
+    public static final String BUNDLE_TARGET_WIDTH = "target_width";
+    public static final String BUNDLE_TARGET_HEIGHT = "target_height";
 
     public static void show(@NonNull FragmentManager fm) {
         new CameraOptionsDialogFragment().show(fm, "CameraOptionsDialogFragment");
@@ -215,6 +218,9 @@ public class CameraOptionsDialogFragment extends DialogFragment {
         CheckBox cbSkipCropping = view.findViewById(R.id.dialog_checkbox_skip_cropping);
         CheckBox cbAnalysis = view.findViewById(R.id.dialog_checkbox_analysis_enabled);
         CheckBox cbAccessibility = view.findViewById(R.id.dialog_checkbox_accessibility_mode);
+        CheckBox cbShowDimensions = view.findViewById(R.id.dialog_checkbox_show_dimensions);
+        com.google.android.material.textfield.TextInputEditText etTargetWidth = view.findViewById(R.id.dialog_input_target_width);
+        com.google.android.material.textfield.TextInputEditText etTargetHeight = view.findViewById(R.id.dialog_input_target_height);
         // Auto‑Capture/Auto‑Torch options removed to keep it simple
 
         SharedPreferences prefs = ctx.getSharedPreferences("export_options", Context.MODE_PRIVATE);
@@ -222,10 +228,16 @@ public class CameraOptionsDialogFragment extends DialogFragment {
         boolean skipPerspective = prefs.getBoolean(BUNDLE_SKIP_CROPPING, false);
         boolean analysisEnabled = prefs.getBoolean(BUNDLE_ANALYSIS_ENABLED, false);
         boolean accessibilityMode = prefs.getBoolean(BUNDLE_ACCESSIBILITY_MODE, false);
+        boolean showDimensions = prefs.getBoolean(BUNDLE_SHOW_DIMENSIONS, false);
+        int targetWidth = prefs.getInt(BUNDLE_TARGET_WIDTH, 0);
+        int targetHeight = prefs.getInt(BUNDLE_TARGET_HEIGHT, 0);
         cbSkip.setChecked(skipOcr);
         if (cbSkipCropping != null) cbSkipCropping.setChecked(skipPerspective);
         if (cbAnalysis != null) cbAnalysis.setChecked(analysisEnabled);
         if (cbAccessibility != null) cbAccessibility.setChecked(accessibilityMode);
+        if (cbShowDimensions != null) cbShowDimensions.setChecked(showDimensions);
+        if (etTargetWidth != null && targetWidth > 0) etTargetWidth.setText(String.valueOf(targetWidth));
+        if (etTargetHeight != null && targetHeight > 0) etTargetHeight.setText(String.valueOf(targetHeight));
 
         // Wire up the Share Logs button placed under the options
         View shareBtn = view.findViewById(R.id.button_share_logs);
@@ -242,6 +254,23 @@ public class CameraOptionsDialogFragment extends DialogFragment {
                     boolean skipCropping = cbSkipCropping != null && cbSkipCropping.isChecked();
                     boolean analysis = cbAnalysis != null && cbAnalysis.isChecked();
                     boolean accessibility = cbAccessibility != null && cbAccessibility.isChecked();
+                    boolean showDimensions = cbShowDimensions != null && cbShowDimensions.isChecked();
+                    
+                    // Parse target dimensions (0 means auto/disabled)
+                    int targetWidth = 0;
+                    int targetHeight = 0;
+                    if (etTargetWidth != null) {
+                        try {
+                            String widthStr = etTargetWidth.getText() != null ? etTargetWidth.getText().toString().trim() : "";
+                            if (!widthStr.isEmpty()) targetWidth = Integer.parseInt(widthStr);
+                        } catch (NumberFormatException ignored) {}
+                    }
+                    if (etTargetHeight != null) {
+                        try {
+                            String heightStr = etTargetHeight.getText() != null ? etTargetHeight.getText().toString().trim() : "";
+                            if (!heightStr.isEmpty()) targetHeight = Integer.parseInt(heightStr);
+                        } catch (NumberFormatException ignored) {}
+                    }
                     // No extra A11y options persisted
 
                     // Persist and keep legacy/new flags in sync
@@ -251,6 +280,9 @@ public class CameraOptionsDialogFragment extends DialogFragment {
                             .putBoolean(BUNDLE_SKIP_CROPPING, skipCropping)
                             .putBoolean(BUNDLE_ANALYSIS_ENABLED, analysis)
                             .putBoolean(BUNDLE_ACCESSIBILITY_MODE, accessibility)
+                            .putBoolean(BUNDLE_SHOW_DIMENSIONS, showDimensions)
+                            .putInt(BUNDLE_TARGET_WIDTH, targetWidth)
+                            .putInt(BUNDLE_TARGET_HEIGHT, targetHeight)
                             .apply();
 
                     Bundle result = new Bundle();
@@ -258,6 +290,9 @@ public class CameraOptionsDialogFragment extends DialogFragment {
                     result.putBoolean(BUNDLE_SKIP_CROPPING, skipCropping);
                     result.putBoolean(BUNDLE_ANALYSIS_ENABLED, analysis);
                     result.putBoolean(BUNDLE_ACCESSIBILITY_MODE, accessibility);
+                    result.putBoolean(BUNDLE_SHOW_DIMENSIONS, showDimensions);
+                    result.putInt(BUNDLE_TARGET_WIDTH, targetWidth);
+                    result.putInt(BUNDLE_TARGET_HEIGHT, targetHeight);
                     getParentFragmentManager().setFragmentResult(REQUEST_KEY, result);
                 })
                 .create();

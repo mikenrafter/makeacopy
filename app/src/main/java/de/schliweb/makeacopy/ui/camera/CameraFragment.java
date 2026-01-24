@@ -1550,10 +1550,23 @@ public class CameraFragment extends Fragment implements SensorEventListener {
                     }
                     android.graphics.RectF fbRect = de.schliweb.makeacopy.utils.OpenCVUtils.getFallbackRectF(
                             bmp.getWidth(), bmp.getHeight());
+                    
+                    // Read target document height from settings (for pitch/scale guidance)
+                    Float targetHeight = null;
+                    try {
+                        android.content.SharedPreferences prefs = 
+                                requireContext().getSharedPreferences("export_options", Context.MODE_PRIVATE);
+                        int heightPx = prefs.getInt(CameraOptionsDialogFragment.BUNDLE_TARGET_HEIGHT, 0);
+                        if (heightPx > 0) {
+                            targetHeight = (float) heightPx;
+                        }
+                    } catch (Exception ignored) {}
+                    
                     FramingEngine.Input feIn = new FramingEngine.Input(
                             bmp.getWidth(), bmp.getHeight(),
                             quad,
-                            fbRect
+                            fbRect,
+                            targetHeight
                     );
                     fr = new FramingEngine().evaluate(feIn);
                     fbRectForOverlay = fbRect;

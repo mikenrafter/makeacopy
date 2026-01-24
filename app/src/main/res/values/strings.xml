@@ -93,6 +93,13 @@
     <string name="pick_image_cd">Load existing image</string>
     <string name="error_selected_file_is_not_an_image">Selected file is not an image</string>
     
+    <!-- Target Document Size Settings -->
+    <string name="target_doc_size_label">Target document size</string>
+    <string name="target_doc_width_hint">Width (px, 0=auto)</string>
+    <string name="target_doc_height_hint">Height (px, 0=auto)</string>
+    <string name="show_doc_dimensions">Show document dimensions</string>
+    <string name="doc_dimensions_format">%1$d × %2$d px</string>
+    
     <!-- Multipage Export (v1 increment) -->
     <string name="pages_header">Pages (%1$d)</string>
     <string name="add_another_page">Add page</string>

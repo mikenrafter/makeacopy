@@ -289,4 +289,31 @@ public class CropViewModel extends BaseViewModel {
     this.lastFreshPageBitmapRef = new java.lang.ref.WeakReference<>(bmp);
     this.lastFreshPageBitmapFromReEdit = true;
   }
+
+  // ---------------------------------------------------------------------------
+  // Extended polygon state (inserted vertices + columnar-split markers)
+  //
+  // Captures the full CropPolygonState from TrapezoidSelectionView so that:
+  //   (a) the piecewise warp can access inserted vertices during performCrop
+  //   (b) OCRFragment can read columnSplitIndices for manual columnar OCR
+  //   (c) Re-Edit can restore the full polygon (not just the 4 corners)
+  //
+  // Set by CropFragment after every crop confirmation alongside
+  // setLastAcceptedCornersOriginal(). Null until first crop.
+  // ---------------------------------------------------------------------------
+
+  private final MutableLiveData<CropPolygonState> polygonState = new MutableLiveData<>();
+
+  /** Returns the current full polygon state, or null if no crop has been accepted yet. */
+  public LiveData<CropPolygonState> getPolygonState() {
+    return polygonState;
+  }
+
+  /**
+   * Stores the full polygon state captured from {@link TrapezoidSelectionView}. Called by
+   * CropFragment alongside {@link #setLastAcceptedCornersOriginal} after a crop is confirmed.
+   */
+  public void setPolygonState(CropPolygonState state) {
+    polygonState.setValue(state);
+  }
 }

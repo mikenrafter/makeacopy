@@ -29,6 +29,8 @@ public final class CropPrefsHelper {
   static final String KEY_CUSTOM_W = "aspect_custom_w";
   static final String KEY_CUSTOM_H = "aspect_custom_h";
   static final String KEY_SNAP_RIGHT_ANGLE = "snap_right_angle";
+  static final String KEY_ANGLE_SNAP_MODE = "angle_snap_mode";
+  static final String KEY_EDGE_LENGTH_LOCK = "edge_length_lock_mode";
 
   /** Lower bound for {@code min(w,h)/max(w,h)} of a custom ratio (i.e., up to 1:20). */
   static final double CUSTOM_MIN_RATIO = 0.05;
@@ -112,6 +114,60 @@ public final class CropPrefsHelper {
   /** Persists the enabled-state for the Snap-to-Right-Angle assist. */
   public static void setSnapRightAngleEnabled(@NonNull Context ctx, boolean enabled) {
     prefs(ctx).edit().putBoolean(KEY_SNAP_RIGHT_ANGLE, enabled).apply();
+  }
+
+  /**
+   * Returns the persisted {@link AngleSnapMode}. If the legacy {@code snap_right_angle} key is
+   * present and the new {@code angle_snap_mode} key is absent, a one-shot migration is performed:
+   * the old boolean is converted to the equivalent enum, persisted, and the old key is removed.
+   */
+  @NonNull
+  public static AngleSnapMode getAngleSnapMode(@NonNull Context ctx) {
+    SharedPreferences p = prefs(ctx);
+    if (!p.contains(KEY_ANGLE_SNAP_MODE) && p.contains(KEY_SNAP_RIGHT_ANGLE)) {
+      AngleSnapMode migrated =
+          p.getBoolean(KEY_SNAP_RIGHT_ANGLE, false)
+              ? AngleSnapMode.RIGHT_ANGLE
+              : AngleSnapMode.FREE;
+      p.edit()
+          .putString(KEY_ANGLE_SNAP_MODE, migrated.name())
+          .remove(KEY_SNAP_RIGHT_ANGLE)
+          .apply();
+      return migrated;
+    }
+    String name = p.getString(KEY_ANGLE_SNAP_MODE, null);
+    if (name == null) return AngleSnapMode.FREE;
+    try {
+      return AngleSnapMode.valueOf(name);
+    } catch (IllegalArgumentException ignored) {
+      return AngleSnapMode.FREE;
+    }
+  }
+
+  /** Persists the {@link AngleSnapMode} selection. */
+  public static void setAngleSnapMode(@NonNull Context ctx, @NonNull AngleSnapMode mode) {
+    prefs(ctx).edit().putString(KEY_ANGLE_SNAP_MODE, mode.name()).apply();
+  }
+
+  /**
+   * Returns the persisted {@link EdgeLengthLockMode}, defaulting to {@link
+   * EdgeLengthLockMode#NONE}.
+   */
+  @NonNull
+  public static EdgeLengthLockMode getEdgeLengthLockMode(@NonNull Context ctx) {
+    String name = prefs(ctx).getString(KEY_EDGE_LENGTH_LOCK, null);
+    if (name == null) return EdgeLengthLockMode.NONE;
+    try {
+      return EdgeLengthLockMode.valueOf(name);
+    } catch (IllegalArgumentException ignored) {
+      return EdgeLengthLockMode.NONE;
+    }
+  }
+
+  /** Persists the {@link EdgeLengthLockMode} selection. */
+  public static void setEdgeLengthLockMode(
+      @NonNull Context ctx, @NonNull EdgeLengthLockMode mode) {
+    prefs(ctx).edit().putString(KEY_EDGE_LENGTH_LOCK, mode.name()).apply();
   }
 
   /** True iff the supplied (w, h) form a valid custom ratio (>0 and within 1:1 .. 1:20). */

@@ -26,6 +26,10 @@ import de.schliweb.makeacopy.R;
 import de.schliweb.makeacopy.ml.corners.DetectionResult;
 import de.schliweb.makeacopy.utils.image.CoordinateTransformUtils;
 import de.schliweb.makeacopy.utils.image.OpenCVUtils;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -492,6 +496,130 @@ public class TrapezoidSelectionView extends View {
   // This is strictly gated behind docquad_prod_enabled in the callsites.
   private boolean docQuadAutoInitConsumed = false;
   @Nullable private Runnable adjustIdleClearRunnable = null; // clears isUserAdjusting after idle
+
+  // ===== Extended polygon: interaction modes + inserted vertices (Phase 0 contracts) =====
+
+  /** Current interaction mode; governs touch-event routing in {@link #onTouchEvent}. */
+  private CropInteractionMode interactionMode = CropInteractionMode.STANDARD;
+
+  /** Current angle-snap constraint applied during STANDARD-mode corner/edge drag. */
+  private AngleSnapMode angleSnapMode = AngleSnapMode.FREE;
+
+  /** Current edge-length lock applied during STANDARD-mode corner drag. */
+  private EdgeLengthLockMode edgeLengthLockMode = EdgeLengthLockMode.NONE;
+
+  /** Locked edge length captured at ACTION_DOWN; -1 when no lock is active. */
+  private float lockedEdgeLength = -1f;
+
+  /**
+   * Inserted vertices on the top outer edge, relative coords, sorted left-to-right. Max 2 entries;
+   * always same count as {@link #bottomInserted}.
+   */
+  private final List<float[]> topInserted = new ArrayList<>();
+
+  /** Inserted vertices on the bottom outer edge (mirrors {@link #topInserted}). */
+  private final List<float[]> bottomInserted = new ArrayList<>();
+
+  /**
+   * Inserted vertices on the right outer edge, relative coords, sorted top-to-bottom. Max 2;
+   * always same count as {@link #leftInserted}.
+   */
+  private final List<float[]> rightInserted = new ArrayList<>();
+
+  /** Inserted vertices on the left outer edge (mirrors {@link #rightInserted}). */
+  private final List<float[]> leftInserted = new ArrayList<>();
+
+  /**
+   * Indices into {@link #topInserted}/{@link #bottomInserted} that are currently marked as
+   * post-deskew OCR column-split boundaries (see {@link CropInteractionMode#COLUMNAR_SPLIT}).
+   */
+  private final Set<Integer> columnSplitIndices = new HashSet<>();
+
+  /** Opaque ID of the inner edge currently being scale-dragged; -1 when none. */
+  private int activeScaleEdgeId = -1;
+
+  /** Listener fired when the polygon vertex lists change (add/remove vertex). */
+  public interface OnPolygonChangedListener {
+    void onPolygonChanged();
+  }
+
+  @Nullable private OnPolygonChangedListener polygonChangedListener;
+
+  public void setOnPolygonChangedListener(@Nullable OnPolygonChangedListener l) {
+    this.polygonChangedListener = l;
+  }
+
+  /** Sets the active interaction mode and redraws. */
+  public void setInteractionMode(@NonNull CropInteractionMode mode) {
+    this.interactionMode = mode;
+    invalidate();
+  }
+
+  /** Returns the current interaction mode. */
+  public CropInteractionMode getInteractionMode() {
+    return interactionMode;
+  }
+
+  /** Sets the angle-snap mode and redraws. */
+  public void setAngleSnapMode(@NonNull AngleSnapMode mode) {
+    this.angleSnapMode = mode;
+    invalidate();
+  }
+
+  /** Sets the edge-length lock mode and redraws. */
+  public void setEdgeLengthLockMode(@NonNull EdgeLengthLockMode mode) {
+    this.edgeLengthLockMode = mode;
+    invalidate();
+  }
+
+  /**
+   * Captures the full polygon state from this view's current fields. Relative coordinates are
+   * copied so the caller owns the returned object.
+   */
+  @NonNull
+  public CropPolygonState getPolygonState() {
+    CropPolygonState state = new CropPolygonState();
+    if (relativeCorners != null) {
+      state.relativeCorners = new float[relativeCorners.length][2];
+      for (int i = 0; i < relativeCorners.length; i++) {
+        state.relativeCorners[i][0] = relativeCorners[i][0];
+        state.relativeCorners[i][1] = relativeCorners[i][1];
+      }
+    }
+    for (float[] p : topInserted) state.topInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : bottomInserted) state.bottomInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : rightInserted) state.rightInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : leftInserted) state.leftInserted.add(new float[] {p[0], p[1]});
+    state.columnSplitIndices.addAll(columnSplitIndices);
+    return state;
+  }
+
+  /**
+   * Restores the full polygon state, suppressing auto-detection so the restored corners are not
+   * overwritten. Triggers a redraw.
+   */
+  public void restorePolygonState(@Nullable CropPolygonState state) {
+    if (state == null) return;
+    if (state.relativeCorners != null) {
+      for (int i = 0; i < Math.min(4, state.relativeCorners.length); i++) {
+        relativeCorners[i][0] = state.relativeCorners[i][0];
+        relativeCorners[i][1] = state.relativeCorners[i][1];
+      }
+    }
+    topInserted.clear();
+    bottomInserted.clear();
+    rightInserted.clear();
+    leftInserted.clear();
+    columnSplitIndices.clear();
+    for (float[] p : state.topInserted) topInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : state.bottomInserted) bottomInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : state.rightInserted) rightInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : state.leftInserted) leftInserted.add(new float[] {p[0], p[1]});
+    columnSplitIndices.addAll(state.columnSplitIndices);
+    suppressInitOnce = true;
+    userHasEdited = true;
+    invalidate();
+  }
 
   public void setAutoInitIdleDelayMs(int ms) {
     if (ms < 0) ms = 0;
@@ -2387,6 +2515,11 @@ public class TrapezoidSelectionView extends View {
     // Draw the trapezoid outline
     canvas.drawPath(drawPath, trapezoidPaint);
 
+    // Draw inner grid lines for inserted vertices (no-op when no vertices exist).
+    if (!topInserted.isEmpty() || !rightInserted.isEmpty()) {
+      drawInnerGridLines(canvas);
+    }
+
     // Highlight the active edge (when an edge is being dragged) so the user gets clear visual
     // feedback that the whole line is being translated, not just a corner.
     if (activeEdgeIndex != -1) {
@@ -2793,6 +2926,11 @@ public class TrapezoidSelectionView extends View {
     mapTouchToLocal(event.getX(), event.getY(), touchLocalScratch);
     float x = touchLocalScratch[0];
     float y = touchLocalScratch[1];
+
+    // Route non-STANDARD interaction modes to their dedicated handlers before the corner/edge logic.
+    if (interactionMode != CropInteractionMode.STANDARD) {
+      return handleInteractionModeTouch(event, x, y);
+    }
 
     switch (event.getAction()) {
       case MotionEvent.ACTION_DOWN:
@@ -3983,5 +4121,61 @@ public class TrapezoidSelectionView extends View {
           },
           delay);
     }
+  }
+
+  // ===== Extended polygon: stub handlers (implemented by Agent C) =====
+
+  /**
+   * Routes a touch event to the appropriate non-STANDARD interaction mode handler. Called from
+   * {@link #onTouchEvent} when {@link #interactionMode} is not {@link
+   * CropInteractionMode#STANDARD}.
+   */
+  private boolean handleInteractionModeTouch(MotionEvent event, float x, float y) {
+    switch (interactionMode) {
+      case ADD_VERTEX:
+        handleAddVertexTouch(event, x, y);
+        return true;
+      case REMOVE_VERTEX:
+        handleRemoveVertexTouch(event, x, y);
+        return true;
+      case SCALE_EDGES:
+        handleScaleEdgesTouch(event, x, y);
+        return true;
+      case COLUMNAR_SPLIT:
+        handleColumnarSplitTouch(event, x, y);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /** Add-Vertex mode touch handler. Implemented by Agent C. */
+  private void handleAddVertexTouch(MotionEvent event, float x, float y) {
+    // TODO(Agent C): bisect the nearest outer edge, insert mirrored vertex pair.
+  }
+
+  /** Remove-Vertex mode touch handler. Implemented by Agent C. */
+  private void handleRemoveVertexTouch(MotionEvent event, float x, float y) {
+    // TODO(Agent C): hit-test inner edges, remove the associated vertex pair on tap.
+  }
+
+  /** Scale-Edges mode touch handler. Implemented by Agent C. */
+  private void handleScaleEdgesTouch(MotionEvent event, float x, float y) {
+    // TODO(Agent C): scale-drag midpoints on all outer + inner edges.
+  }
+
+  /** Columnar-Split mode touch handler. Implemented by Agent C. */
+  private void handleColumnarSplitTouch(MotionEvent event, float x, float y) {
+    // TODO(Agent C): toggle columnSplitIndices membership on tap of inner vertical edge.
+  }
+
+  /**
+   * Draws dashed inner grid lines connecting mirrored vertex pairs. Called from {@link
+   * #onDraw(Canvas)} when {@link #topInserted} or {@link #rightInserted} is non-empty.
+   * Implemented by Agent C.
+   */
+  private void drawInnerGridLines(Canvas canvas) {
+    // TODO(Agent C): draw dashed lines between topInserted[i]↔bottomInserted[i] (gray/blue)
+    //                and rightInserted[i]↔leftInserted[i].
   }
 }

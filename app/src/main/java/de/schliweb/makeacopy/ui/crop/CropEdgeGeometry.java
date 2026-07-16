@@ -141,6 +141,10 @@ public final class CropEdgeGeometry {
    * ((P − M0) · n) · n}, where {@code n} is the unit normal to the original edge. Tangential finger
    * motion has no effect; the edge length and direction are preserved exactly.
    *
+   * <p>When {@code mirrorOpposite} is {@code true}, the two corners of the opposite edge
+   * {@code (edgeIndex+2)%4} are also translated by the same delta, maintaining a parallelogram
+   * shape.
+   *
    * <p>If the resulting quadrilateral fails {@link #isQuadValid}, the move is rejected and the
    * input corners are returned unchanged.
    *
@@ -153,6 +157,8 @@ public final class CropEdgeGeometry {
    * @param ny y component of the edge's original unit normal.
    * @param px current touch x (after view-matrix inversion).
    * @param py current touch y.
+   * @param mirrorOpposite when {@code true}, also translate the two corners of the opposite edge
+   *     by the same delta (parallelogram mode).
    * @return new corner arrays plus the applied delta; on rejection, {@code applied=false} and the
    *     original arrays are returned.
    */
@@ -165,7 +171,8 @@ public final class CropEdgeGeometry {
       float nx,
       float ny,
       float px,
-      float py) {
+      float py,
+      boolean mirrorOpposite) {
     if (xs0 == null || ys0 == null || xs0.length < 4 || ys0.length < 4) {
       throw new IllegalArgumentException("xs/ys must have 4 entries");
     }
@@ -186,6 +193,16 @@ public final class CropEdgeGeometry {
     xs[b] += dx;
     ys[b] += dy;
 
+    if (mirrorOpposite) {
+      // Also translate the opposite edge's two corners by the same delta.
+      int oppA = (edgeIndex + 2) % 4;
+      int oppB = (edgeIndex + 3) % 4;
+      xs[oppA] += dx;
+      ys[oppA] += dy;
+      xs[oppB] += dx;
+      ys[oppB] += dy;
+    }
+
     // Reject if the quad becomes degenerate, self-intersecting, or flips its
     // orientation (the latter would correspond to the moving edge crossing the
     // opposite edge — the quad inverts but stays "simple").
@@ -198,6 +215,23 @@ public final class CropEdgeGeometry {
           0f);
     }
     return new EdgeTranslation(xs, ys, true, dx, dy);
+  }
+
+  /**
+   * Overload for backward compatibility — calls {@link #applyEdgeTranslation(float[], float[], int,
+   * float, float, float, float, float, float, boolean)} with {@code mirrorOpposite=false}.
+   */
+  public static EdgeTranslation applyEdgeTranslation(
+      float[] xs0,
+      float[] ys0,
+      int edgeIndex,
+      float m0x,
+      float m0y,
+      float nx,
+      float ny,
+      float px,
+      float py) {
+    return applyEdgeTranslation(xs0, ys0, edgeIndex, m0x, m0y, nx, ny, px, py, false);
   }
 
   /** Signed shoelace area of the quad (positive for one winding, negative for the other). */

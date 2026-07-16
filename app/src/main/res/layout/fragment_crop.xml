@@ -208,6 +208,20 @@
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
 
+            <TextView
+                    android:id="@+id/crop_mode_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="4dp"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:maxLines="1"
+                    android:text="@string/crop_mode_standard"
+                    android:textColor="?attr/colorPrimary"/>
+
+             <!-- Angle-snap cycle (FREE → RIGHT_ANGLE → PARALLELOGRAM) -->
             <ImageButton
                     android:id="@+id/crop_snap_toggle_button"
                     android:layout_width="48dp"

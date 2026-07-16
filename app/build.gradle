@@ -279,13 +279,8 @@ dependencies {
     // Tesseract OCR dependency (standard flavor only; paddle flavor must stay Tesseract-free)
     standardImplementation libs.tesseract
 
-    // Onnx-Runtime dependency
-    if(!isLight) {
-        implementation fileTree(dir: 'libs', include: ['*.jar'])
-    }
-    else {
-        implementation fileTree(dir: 'libs', include: ['*.aar'])
-    }
+    // Onnx-Runtime AAR (paddle flavor only; built by scripts/build_minimal_onnxruntime.sh)
+    paddleImplementation fileTree(dir: 'libs', include: ['*.aar'])
 
     // PdfBox-Android dependency
     implementation libs.pdfbox.android

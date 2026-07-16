@@ -24,13 +24,13 @@ import androidx.annotation.Nullable;
  */
 public final class CropPrefsHelper {
 
-  static final String PREFS_NAME = "crop_options";
-  static final String KEY_ASPECT = "aspect";
-  static final String KEY_CUSTOM_W = "aspect_custom_w";
-  static final String KEY_CUSTOM_H = "aspect_custom_h";
+  public static final String PREFS_NAME = "crop_options";
+  public static final String KEY_ASPECT = "aspect";
+  public static final String KEY_CUSTOM_W = "aspect_custom_w";
+  public static final String KEY_CUSTOM_H = "aspect_custom_h";
   static final String KEY_SNAP_RIGHT_ANGLE = "snap_right_angle";
-  static final String KEY_ANGLE_SNAP_MODE = "angle_snap_mode";
-  static final String KEY_EDGE_LENGTH_LOCK = "edge_length_lock_mode";
+  public static final String KEY_ANGLE_SNAP_MODE = "angle_snap_mode";
+  public static final String KEY_EDGE_LENGTH_LOCK = "edge_length_lock_mode";
 
   /** Lower bound for {@code min(w,h)/max(w,h)} of a custom ratio (i.e., up to 1:20). */
   static final double CUSTOM_MIN_RATIO = 0.05;

@@ -266,8 +266,23 @@ install_all_apks() {
     exit 1
   fi
 
+  local apk_dir="$ROOT/app/build/outputs/apk/paddle/debug"
+
+  # Prefer universal APK; fall back to ABI-split APK matching the device ABI.
+  local apk="$apk_dir/app-paddle-debug.apk"
+  if [[ ! -f "$apk" ]]; then
+    local device_abi
+    device_abi="$(adb -s "$serial" shell getprop ro.product.cpu.abi 2>/dev/null | tr -d '\r')"
+    echo "ABI splits detected; device ABI: $device_abi"
+    apk="$apk_dir/app-paddle-${device_abi}-debug.apk"
+    if [[ ! -f "$apk" ]]; then
+      # Last resort: pick any APK in the output dir
+      apk="$(find "$apk_dir" -maxdepth 1 -name 'app-paddle-*-debug.apk' | head -1)"
+    fi
+  fi
+
   echo "Installing APK on $serial..."
-  install_apk "$ROOT/app/build/outputs/apk/paddle/debug/app-paddle-debug.apk"
+  install_apk "$apk"
 }
 
 main() {

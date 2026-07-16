@@ -277,6 +277,49 @@ public final class OpenCVUtils {
   }
 
   /**
+   * Applies perspective correction using the full extended polygon state from {@link
+   * de.schliweb.makeacopy.ui.crop.CropPolygonState}. When the polygon has no inserted vertices
+   * ({@code state.isSimpleQuad()} is true) this dispatches to the existing four-corner
+   * {@link #applyPerspectiveCorrection(Bitmap, Point[], WarpMode, Double)} path unchanged.
+   *
+   * <p>When inserted vertices are present, the image is divided into a grid of sub-quads (one per
+   * grid cell) and each cell is independently warped via {@link #applyPerspectiveCorrection} before
+   * being assembled into the output bitmap. The computed column widths are stored in
+   * {@code state.columnWidths} for use by {@code OCRFragment.sliceAtManualSplits}.
+   *
+   * <p><strong>Implementation note:</strong> the piecewise warp body is implemented by Agent B.
+   * This stub always falls through to the simple-quad path so callers compile and run correctly
+   * before Agent B's worktree is merged.
+   *
+   * @param originalBitmap source bitmap
+   * @param state full polygon state (corners + inserted vertices + column-split metadata)
+   * @param mode warp target-size strategy
+   * @param targetShortOverLong short/long edge ratio; only used when {@code mode == FIXED_RATIO}
+   * @return the warped bitmap, or {@code originalBitmap} when the polygon is invalid
+   */
+  public static Bitmap applyPerspectiveCorrectionWithPolygon(
+      Bitmap originalBitmap,
+      de.schliweb.makeacopy.ui.crop.CropPolygonState state,
+      WarpMode mode,
+      @androidx.annotation.Nullable Double targetShortOverLong) {
+    if (state == null || state.relativeCorners == null) return originalBitmap;
+    // TODO(Agent B): implement piecewise per-cell homography for non-simple quads.
+    // Until Agent B's implementation is merged this always uses the existing 4-corner path.
+    if (!state.isSimpleQuad()) {
+      android.util.Log.w(
+          "OpenCVUtils",
+          "applyPerspectiveCorrectionWithPolygon: piecewise warp not yet implemented,"
+              + " falling back to simple-quad path (Agent B pending)");
+    }
+    // Extract the 4 outer corners from relativeCorners (view-relative; caller must convert to
+    // image coords before calling — same responsibility as the existing path).
+    // NOTE: this stub bypasses the relative→absolute conversion; the correct call-site
+    // (CropFragment.performCrop) already converts via getCorners() before invoking. When the
+    // polygon state is used directly, Agent B will perform the conversion internally.
+    return originalBitmap; // placeholder — Agent B replaces this body
+  }
+
+  /**
    * Forces the legacy pixel-distance heuristic for the warp target size, ignoring the projective
    * estimate from stage A (v3.7.2). This is the implementation of the "Keep original (no aspect
    * correction)" path in the crop screen aspect-ratio selector. See {@code

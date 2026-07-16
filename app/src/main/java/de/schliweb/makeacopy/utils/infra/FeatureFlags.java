@@ -123,29 +123,61 @@ public class FeatureFlags {
   }
 
   /**
-   * Process-wide cached state for the "Snap-to-Right-Angle" assist in the crop view. Persisted via
-   * {@link de.schliweb.makeacopy.ui.crop.CropPrefsHelper}; {@code CropFragment} hydrates this cache
-   * on view-creation and updates it on toggle, so framework-free callers (e.g. {@code
-   * TrapezoidSelectionView}) can read the current state without holding a {@link
-   * android.content.Context}. Default {@code false} when unset.
+   * Process-wide cached state for the angle-snap mode in the crop view. Persisted via {@link
+   * de.schliweb.makeacopy.ui.crop.CropPrefsHelper}; {@code CropFragment} hydrates this cache on
+   * view-creation and updates it on toggle so framework-free callers (e.g. {@code
+   * TrapezoidSelectionView}) can read the current mode without holding a {@link
+   * android.content.Context}. Default {@link de.schliweb.makeacopy.ui.crop.AngleSnapMode#FREE}
+   * when unset.
    *
    * <p>See {@code docs/fr72_edit_shape_from_export_concept.md} §5.
    */
-  private static final AtomicReference<Boolean> cropSnapRightAngleState =
-      new AtomicReference<>(null);
+  private static final AtomicReference<de.schliweb.makeacopy.ui.crop.AngleSnapMode>
+      cropAngleSnapModeState = new AtomicReference<>(null);
 
-  /** Returns whether the Snap-to-Right-Angle assist is currently enabled. */
-  public static boolean isCropSnapRightAngleEnabled() {
-    Boolean state = cropSnapRightAngleState.get();
-    return state != null && state;
+  /**
+   * Returns the current angle-snap mode. Falls back to {@link
+   * de.schliweb.makeacopy.ui.crop.AngleSnapMode#FREE} when the cache has not been hydrated yet.
+   */
+  public static de.schliweb.makeacopy.ui.crop.AngleSnapMode getCropAngleSnapMode() {
+    de.schliweb.makeacopy.ui.crop.AngleSnapMode m = cropAngleSnapModeState.get();
+    return m != null ? m : de.schliweb.makeacopy.ui.crop.AngleSnapMode.FREE;
   }
 
   /**
-   * Updates the in-memory state for the Snap-to-Right-Angle feature. Persistence is the caller's
-   * responsibility (typically via {@code CropPrefsHelper#setSnapRightAngleEnabled}).
+   * Updates the in-memory angle-snap mode. Persistence is the caller's responsibility (typically
+   * via {@code CropPrefsHelper#setAngleSnapMode}).
    */
+  public static void setCropAngleSnapMode(
+      de.schliweb.makeacopy.ui.crop.AngleSnapMode mode) {
+    cropAngleSnapModeState.set(mode);
+  }
+
+  /**
+   * Back-compat shim: returns {@code true} iff the current mode is {@link
+   * de.schliweb.makeacopy.ui.crop.AngleSnapMode#RIGHT_ANGLE}.
+   *
+   * @deprecated Use {@link #getCropAngleSnapMode()} instead.
+   */
+  @Deprecated
+  public static boolean isCropSnapRightAngleEnabled() {
+    return getCropAngleSnapMode()
+        == de.schliweb.makeacopy.ui.crop.AngleSnapMode.RIGHT_ANGLE;
+  }
+
+  /**
+   * Back-compat shim: maps a boolean toggle to {@link
+   * de.schliweb.makeacopy.ui.crop.AngleSnapMode#RIGHT_ANGLE} / {@link
+   * de.schliweb.makeacopy.ui.crop.AngleSnapMode#FREE}.
+   *
+   * @deprecated Use {@link #setCropAngleSnapMode} instead.
+   */
+  @Deprecated
   public static void setCropSnapRightAngleEnabled(boolean enabled) {
-    cropSnapRightAngleState.set(enabled);
+    setCropAngleSnapMode(
+        enabled
+            ? de.schliweb.makeacopy.ui.crop.AngleSnapMode.RIGHT_ANGLE
+            : de.schliweb.makeacopy.ui.crop.AngleSnapMode.FREE);
   }
 
   /**

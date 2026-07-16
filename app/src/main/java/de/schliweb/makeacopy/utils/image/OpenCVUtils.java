@@ -275,19 +275,23 @@ public final class OpenCVUtils {
    * Applies perspective correction using the full extended polygon state from {@link
    * de.schliweb.makeacopy.ui.crop.CropPolygonState}. When the polygon has no inserted vertices
    * ({@code state.isSimpleQuad()} is true) this dispatches to the existing four-corner
-   * {@link #applyPerspectiveCorrection(Bitmap, Point[], WarpMode, Double)} path unchanged.
+   * {@link #applyPerspectiveCorrection(Bitmap, Point[], WarpMode, Double)} path unchanged,
+   * producing byte-identical output to calling that method directly.
    *
    * <p>When inserted vertices are present, the image is divided into a grid of sub-quads (one per
    * grid cell) and each cell is independently warped via {@link #applyPerspectiveCorrection} before
-   * being assembled into the output bitmap. The computed column widths are stored in
-   * {@code state.columnWidths} for use by {@code OCRFragment.sliceAtManualSplits}.
+   * being assembled into the output bitmap using {@link android.graphics.Canvas}. The computed
+   * column widths are stored in {@code state.columnWidths} for use by
+   * {@code OCRFragment.sliceAtManualSplits}.
    *
-   * <p><strong>Implementation note:</strong> the piecewise warp body is implemented by Agent B.
-   * This stub always falls through to the simple-quad path so callers compile and run correctly
-   * before Agent B's worktree is merged.
+   * <p><strong>Coordinate contract:</strong> {@code state.relativeCorners} and all inserted-vertex
+   * lists ({@code topInserted}, {@code bottomInserted}, {@code leftInserted}, {@code rightInserted})
+   * MUST already be in image-pixel space when this method is called.  The call-site
+   * ({@code CropFragment.performCrop}) is responsible for converting from view-relative (0..1)
+   * fractions to absolute pixel coordinates before invoking this method.
    *
    * @param originalBitmap source bitmap
-   * @param state full polygon state (corners + inserted vertices + column-split metadata)
+   * @param state full polygon state (corners + inserted vertices in image-pixel space)
    * @param mode warp target-size strategy
    * @param targetShortOverLong short/long edge ratio; only used when {@code mode == FIXED_RATIO}
    * @return the warped bitmap, or {@code originalBitmap} when the polygon is invalid
@@ -297,21 +301,192 @@ public final class OpenCVUtils {
       de.schliweb.makeacopy.ui.crop.CropPolygonState state,
       WarpMode mode,
       @androidx.annotation.Nullable Double targetShortOverLong) {
-    if (state == null || state.relativeCorners == null) return originalBitmap;
-    // TODO(Agent B): implement piecewise per-cell homography for non-simple quads.
-    // Until Agent B's implementation is merged this always uses the existing 4-corner path.
-    if (!state.isSimpleQuad()) {
-      android.util.Log.w(
-          "OpenCVUtils",
-          "applyPerspectiveCorrectionWithPolygon: piecewise warp not yet implemented,"
-              + " falling back to simple-quad path (Agent B pending)");
+    if (state == null || state.relativeCorners == null || state.relativeCorners.length != 4) {
+      return originalBitmap;
     }
-    // Extract the 4 outer corners from relativeCorners (view-relative; caller must convert to
-    // image coords before calling — same responsibility as the existing path).
-    // NOTE: this stub bypasses the relative→absolute conversion; the correct call-site
-    // (CropFragment.performCrop) already converts via getCorners() before invoking. When the
-    // polygon state is used directly, Agent B will perform the conversion internally.
-    return originalBitmap; // placeholder — Agent B replaces this body
+
+    // ── Extract the 4 outer corners from state.relativeCorners ──
+    // The call-site must have converted these from view-relative (0..1) to image-pixel coords.
+    float[][] rc = state.relativeCorners;
+    Point tl = new Point(rc[0][0], rc[0][1]); // index 0 = TL
+    Point tr = new Point(rc[1][0], rc[1][1]); // index 1 = TR
+    Point br = new Point(rc[2][0], rc[2][1]); // index 2 = BR
+    Point bl = new Point(rc[3][0], rc[3][1]); // index 3 = BL
+
+    // ── Fast path: no inserted vertices ──
+    if (state.isSimpleQuad()) {
+      Log.d(TAG, "applyPerspectiveCorrectionWithPolygon: simple-quad path");
+      Point[] corners = new Point[]{tl, tr, br, bl};
+      state.columnWidths = null; // no columns to report
+      return applyPerspectiveCorrection(originalBitmap, corners, mode, targetShortOverLong);
+    }
+
+    // ── Piecewise warp ──
+    // Grid layout:
+    //   cols = 1 + topInserted.size()   (vertical dividers from top/bottom inserted pairs)
+    //   rows = 1 + rightInserted.size() (horizontal dividers from right/left inserted pairs)
+    //
+    // topInserted[i] / bottomInserted[i] are paired vertical inner edges.
+    // rightInserted[j] / leftInserted[j] are paired horizontal inner edges.
+    int cols = 1 + state.topInserted.size();
+    int rows = 1 + state.rightInserted.size();
+    Log.d(TAG, "applyPerspectiveCorrectionWithPolygon: piecewise warp grid=" + cols + "x" + rows);
+
+    // ── Step 1: Build (cols+1) × (rows+1) grid of source control points ──
+    // gridPt[col][row] in image-pixel space.
+    // Outer boundary: TL=gridPt[0][0], TR=gridPt[cols][0], BR=gridPt[cols][rows], BL=gridPt[0][rows]
+    // Top edge (row=0):    TL, topInserted[0..cols-2], TR
+    // Bottom edge (row=rows): BL, bottomInserted[0..cols-2], BR
+    // Left edge (col=0):   TL, leftInserted[0..rows-2], BL
+    // Right edge (col=cols): TR, rightInserted[0..rows-2], BR
+    // gx[c][r], gy[c][r] = image-pixel coordinates of grid control point at column c, row r.
+    float[][] gx = new float[cols + 1][rows + 1];
+    float[][] gy = new float[cols + 1][rows + 1];
+
+    // Corner points
+    gx[0][0]       = (float) tl.x; gy[0][0]       = (float) tl.y;
+    gx[cols][0]    = (float) tr.x; gy[cols][0]    = (float) tr.y;
+    gx[cols][rows] = (float) br.x; gy[cols][rows] = (float) br.y;
+    gx[0][rows]    = (float) bl.x; gy[0][rows]    = (float) bl.y;
+
+    // Top edge (row=0): fill columns 1..cols-1 from topInserted
+    for (int c = 1; c < cols; c++) {
+      float[] v = state.topInserted.get(c - 1);
+      gx[c][0] = v[0];
+      gy[c][0] = v[1];
+    }
+
+    // Bottom edge (row=rows): fill columns 1..cols-1 from bottomInserted
+    for (int c = 1; c < cols; c++) {
+      float[] v = state.bottomInserted.get(c - 1);
+      gx[c][rows] = v[0];
+      gy[c][rows] = v[1];
+    }
+
+    // Left edge (col=0): fill rows 1..rows-1 from leftInserted
+    for (int r = 1; r < rows; r++) {
+      float[] v = state.leftInserted.get(r - 1);
+      gx[0][r] = v[0];
+      gy[0][r] = v[1];
+    }
+
+    // Right edge (col=cols): fill rows 1..rows-1 from rightInserted
+    for (int r = 1; r < rows; r++) {
+      float[] v = state.rightInserted.get(r - 1);
+      gx[cols][r] = v[0];
+      gy[cols][r] = v[1];
+    }
+
+    // Interior control points: intersection of vertical inner edge c (col c, from top to bottom)
+    // with horizontal inner edge r (row r, from left to right).
+    // Vertical inner edge c (for c in 1..cols-1) runs from gridPt(c,0) to gridPt(c,rows).
+    // Horizontal inner edge r (for r in 1..rows-1) runs from gridPt(0,r) to gridPt(cols,r).
+    for (int c = 1; c < cols; c++) {
+      for (int r = 1; r < rows; r++) {
+        // Vertical edge direction
+        float vdx = gx[c][rows] - gx[c][0];
+        float vdy = gy[c][rows] - gy[c][0];
+        // Horizontal edge direction
+        float hdx = gx[cols][r] - gx[0][r];
+        float hdy = gy[cols][r] - gy[0][r];
+        float[] pt = CropGeomUtils.intersectLines(
+            gx[c][0], gy[c][0], vdx, vdy,
+            gx[0][r], gy[0][r], hdx, hdy);
+        if (pt != null) {
+          gx[c][r] = pt[0];
+          gy[c][r] = pt[1];
+        } else {
+          // Degenerate case: use midpoint of the two edge midpoints as fallback
+          Log.w(TAG, "applyPerspectiveCorrectionWithPolygon: parallel interior edges at c=" + c + " r=" + r + ", using midpoint fallback");
+          gx[c][r] = (gx[c][0] + gx[c][rows] + gx[0][r] + gx[cols][r]) * 0.25f;
+          gy[c][r] = (gy[c][0] + gy[c][rows] + gy[0][r] + gy[cols][r]) * 0.25f;
+        }
+      }
+    }
+
+    // ── Step 2: Compute destination column widths and row heights ──
+    float[] colWidths = new float[cols];
+    float[] rowHeights = new float[rows];
+
+    for (int c = 0; c < cols; c++) {
+      float topLen    = CropGeomUtils.distance(gx[c][0],    gy[c][0],    gx[c + 1][0],    gy[c + 1][0]);
+      float bottomLen = CropGeomUtils.distance(gx[c][rows], gy[c][rows], gx[c + 1][rows], gy[c + 1][rows]);
+      colWidths[c] = Math.max(1f, (topLen + bottomLen) * 0.5f);
+    }
+
+    for (int r = 0; r < rows; r++) {
+      float leftLen  = CropGeomUtils.distance(gx[0][r],    gy[0][r],    gx[0][r + 1],    gy[0][r + 1]);
+      float rightLen = CropGeomUtils.distance(gx[cols][r], gy[cols][r], gx[cols][r + 1], gy[cols][r + 1]);
+      rowHeights[r] = Math.max(1f, (leftLen + rightLen) * 0.5f);
+    }
+
+    // Total output dimensions
+    float totalW = 0f;
+    for (float w : colWidths) totalW += w;
+    float totalH = 0f;
+    for (float h : rowHeights) totalH += h;
+
+    int outW = Math.max(1, Math.round(totalW));
+    int outH = Math.max(1, Math.round(totalH));
+    Log.d(TAG, "applyPerspectiveCorrectionWithPolygon: output size=" + outW + "x" + outH);
+
+    // Store column widths in state for OCR slice support
+    state.columnWidths = colWidths;
+
+    // ── Step 3: Warp each cell and assemble into output bitmap ──
+    Bitmap output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(output);
+
+    float yOffset = 0f;
+    for (int r = 0; r < rows; r++) {
+      float xOffset = 0f;
+      int cellH = Math.max(1, Math.round(rowHeights[r]));
+      for (int c = 0; c < cols; c++) {
+        int cellW = Math.max(1, Math.round(colWidths[c]));
+
+        // Source quad for this cell (TL, TR, BR, BL order)
+        Point cellTL = new Point(gx[c][r],         gy[c][r]);
+        Point cellTR = new Point(gx[c + 1][r],     gy[c + 1][r]);
+        Point cellBR = new Point(gx[c + 1][r + 1], gy[c + 1][r + 1]);
+        Point cellBL = new Point(gx[c][r + 1],     gy[c][r + 1]);
+        Point[] cellCorners = new Point[]{cellTL, cellTR, cellBR, cellBL};
+
+        // Compute aspect ratio for the cell to pass to FIXED_RATIO mode (if needed)
+        Double cellRatio = targetShortOverLong;
+        if (mode == WarpMode.FIXED_RATIO) {
+          // Override with the cell's own natural ratio to prevent distortion
+          float shortSide = Math.min(cellW, cellH);
+          float longSide  = Math.max(cellW, cellH);
+          if (longSide > 0f) {
+            cellRatio = (double) (shortSide / longSide);
+          }
+        }
+
+        Bitmap cellBitmap = applyPerspectiveCorrection(originalBitmap, cellCorners, mode, cellRatio);
+
+        // Scale cell bitmap to exact target size if needed
+        if (cellBitmap != null && cellBitmap != originalBitmap
+            && (cellBitmap.getWidth() != cellW || cellBitmap.getHeight() != cellH)) {
+          Bitmap scaled = Bitmap.createScaledBitmap(cellBitmap, cellW, cellH, true);
+          if (scaled != cellBitmap) {
+            cellBitmap.recycle();
+            cellBitmap = scaled;
+          }
+        }
+
+        if (cellBitmap != null && cellBitmap != originalBitmap) {
+          canvas.drawBitmap(cellBitmap, xOffset, yOffset, null);
+          cellBitmap.recycle();
+        } else {
+          Log.w(TAG, "applyPerspectiveCorrectionWithPolygon: cell (" + c + "," + r + ") warp failed, skipping");
+        }
+
+        xOffset += cellW;
+      }
+      yOffset += cellH;
+    }
+
+    return output;
   }
 
   /**

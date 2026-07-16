@@ -56,12 +56,19 @@
           zlib
           libcxx
           ncurses5
+          cmake
+          ninja
+          (python3.withPackages (ps: [ ps.flatbuffers ps.setuptools ]))
+          gnumake
+          which
         ];
         profile = ''
           export IN_MAKEACOPY_FHS=1
           export JAVA_HOME="${pkgs.jdk21_headless}"
           export ANDROID_HOME="${androidSdk}/libexec/android-sdk"
           export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_NDK_HOME="${androidSdk}/libexec/android-sdk/ndk/28.0.13004108"
+          export ANDROID_NDK="$ANDROID_NDK_HOME"
           export GRADLE_OPTS="-Dorg.gradle.project.android.aapt2FromMavenOverride=${androidSdk}/libexec/android-sdk/build-tools/35.0.0/aapt2"
           [ -f gradlew ] && chmod +x gradlew
         '';

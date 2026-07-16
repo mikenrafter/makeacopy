@@ -83,6 +83,15 @@ rm -rf "$SRC_DIR"
 mkdir -p "$SRC_DIR"
 cp -a "$ORT_DIR_ORIG/." "$SRC_DIR"
 
+# Remove vcpkg flags that build_aar_package.py hardcodes — they try to download
+# from Microsoft's internal cache which is inaccessible outside CI and breaks
+# hermetic / offline builds (NixOS, airgapped).
+BUILD_AAR_PY="$SRC_DIR/tools/ci_build/github/android/build_aar_package.py"
+if grep -q 'use_vcpkg_ms_internal_asset_cache' "$BUILD_AAR_PY"; then
+  sed -i 's|+ \["--config=" + build_config, "--use_vcpkg", "--use_vcpkg_ms_internal_asset_cache"\]|+ ["--config=" + build_config]|' "$BUILD_AAR_PY"
+  echo "Patched build_aar_package.py: removed --use_vcpkg flags."
+fi
+
 # Use pinned build-android.gradle and settings-android.gradle for reproducible Java/AAR builds
 PINNED_GRADLE="$REPO_DIR/external/onnxruntime_pinned/build-android.gradle"
 PINNED_SETTINGS="$REPO_DIR/external/onnxruntime_pinned/settings-android.gradle"

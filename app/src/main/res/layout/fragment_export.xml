@@ -176,6 +176,21 @@
                 app:tooltipText="@string/library_actions"
                 android:background="?attr/selectableItemBackgroundBorderless"/>
 
+        <!-- Settings Profiles shortcut (Feature 1) -->
+        <ImageButton
+                android:id="@+id/button_profiles"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:padding="8dp"
+                android:contentDescription="@string/profiles_title"
+                android:src="@drawable/ic_tune"
+                app:tint="?attr/colorControlNormal"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                app:tooltipText="@string/profiles_title"
+                android:background="?attr/selectableItemBackgroundBorderless"/>
+
         <ImageButton
                 android:id="@+id/button_clear_pages"
                 android:layout_width="0dp"

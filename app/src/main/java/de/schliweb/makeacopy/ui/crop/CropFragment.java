@@ -963,6 +963,7 @@ public class CropFragment extends Fragment {
     binding.getRoot().post(this::updateTrapezoidHintInset);
     binding.textCrop.setText(
         R.string.adjust_the_trapezoid_corners_to_select_the_area_to_crop_then_tap_the_crop_button);
+    updateModeLabel(CropInteractionMode.STANDARD);
   }
 
   private void navigateAfterCrop() {
@@ -1234,6 +1235,8 @@ public class CropFragment extends Fragment {
     setupInteractionModeButton(binding.cropRemoveVertexButton, CropInteractionMode.REMOVE_VERTEX);
     setupInteractionModeButton(binding.cropScaleEdgesButton, CropInteractionMode.SCALE_EDGES);
     setupInteractionModeButton(binding.cropColumnarSplitButton, CropInteractionMode.COLUMNAR_SPLIT);
+    // Apply initial inactive tint to all mode buttons
+    updateInteractionModeButtons();
   }
 
   private void setupInteractionModeButton(android.widget.ImageButton btn, CropInteractionMode mode) {
@@ -1249,10 +1252,41 @@ public class CropFragment extends Fragment {
   private void updateInteractionModeButtons() {
     if (binding == null) return;
     CropInteractionMode mode = binding.trapezoidSelection.getInteractionMode();
-    binding.cropAddVertexButton.setSelected(mode == CropInteractionMode.ADD_VERTEX);
-    binding.cropRemoveVertexButton.setSelected(mode == CropInteractionMode.REMOVE_VERTEX);
-    binding.cropScaleEdgesButton.setSelected(mode == CropInteractionMode.SCALE_EDGES);
-    binding.cropColumnarSplitButton.setSelected(mode == CropInteractionMode.COLUMNAR_SPLIT);
+    setModeButtonActive(binding.cropAddVertexButton,    mode == CropInteractionMode.ADD_VERTEX);
+    setModeButtonActive(binding.cropRemoveVertexButton, mode == CropInteractionMode.REMOVE_VERTEX);
+    setModeButtonActive(binding.cropScaleEdgesButton,   mode == CropInteractionMode.SCALE_EDGES);
+    setModeButtonActive(binding.cropColumnarSplitButton,mode == CropInteractionMode.COLUMNAR_SPLIT);
+
+    // Update mode label
+    updateModeLabel(mode);
+  }
+
+  private void setModeButtonActive(android.widget.ImageButton btn, boolean active) {
+    btn.setSelected(active);
+    android.util.TypedValue tv = new android.util.TypedValue();
+    int attrId = active ? androidx.appcompat.R.attr.colorPrimary : androidx.appcompat.R.attr.colorControlNormal;
+    int color;
+    if (btn.getContext().getTheme().resolveAttribute(attrId, tv, true)) {
+      color = tv.data;
+    } else {
+      color = active ? android.graphics.Color.BLUE : android.graphics.Color.GRAY;
+    }
+    androidx.core.widget.ImageViewCompat.setImageTintList(
+        btn, android.content.res.ColorStateList.valueOf(color));
+    btn.setAlpha(active ? 1f : 0.6f);
+  }
+
+  private void updateModeLabel(CropInteractionMode mode) {
+    if (binding == null) return;
+    int strRes;
+    switch (mode) {
+      case ADD_VERTEX:     strRes = R.string.crop_mode_add_vertex;     break;
+      case REMOVE_VERTEX:  strRes = R.string.crop_mode_remove_vertex;  break;
+      case SCALE_EDGES:    strRes = R.string.crop_mode_scale_edges;    break;
+      case COLUMNAR_SPLIT: strRes = R.string.crop_mode_columnar_split; break;
+      default:             strRes = R.string.crop_mode_standard;       break;
+    }
+    binding.cropModeLabel.setText(strRes);
   }
 
   private void showAspectChooserDialog() {

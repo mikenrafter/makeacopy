@@ -506,6 +506,11 @@
     <string name="crop_remove_vertex_cd" tools:ignore="MissingTranslation">Remove vertex mode</string>
     <string name="crop_scale_edges_cd" tools:ignore="MissingTranslation">Scale edges mode</string>
     <string name="crop_columnar_split_cd" tools:ignore="MissingTranslation">Columnar split mode</string>
+    <string name="crop_mode_standard" tools:ignore="MissingTranslation">FREE</string>
+    <string name="crop_mode_add_vertex" tools:ignore="MissingTranslation">+VERT</string>
+    <string name="crop_mode_remove_vertex" tools:ignore="MissingTranslation">−VERT</string>
+    <string name="crop_mode_scale_edges" tools:ignore="MissingTranslation">MOVE</string>
+    <string name="crop_mode_columnar_split" tools:ignore="MissingTranslation">SPLIT</string>
     <string name="search_scans">Search scans</string>
 
     <!-- ── Setting Profiles (Feature 1) ───────────────────────────────────── -->

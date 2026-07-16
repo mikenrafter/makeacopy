@@ -4308,110 +4308,100 @@ public class TrapezoidSelectionView extends View {
     int h = getHeight();
     if (w <= 0 || h <= 0) return;
 
-    float density = getResources().getDisplayMetrics().density;
-    float touchRadius = EDGE_TOUCH_RADIUS_DP * density;
-    final float DEAD = 0.15f; // parametric dead-zone at segment ends
+    final float DEAD = 0.05f;
 
-    // Check each outer edge: 0=TL→TR (top), 1=TR→BR (right), 2=BR→BL (bottom), 3=BL→TL (left)
+    // Find nearest outer edge (by perp-dist to infinite line), ignoring threshold.
+    // User is in explicit ADD_VERTEX mode so any intentional tap should insert.
+    int bestEdge = -1;
+    float bestDist = Float.MAX_VALUE;
+    float bestT = 0f;
+
     for (int edge = 0; edge < 4; edge++) {
       int j = (edge + 1) % 4;
       float ax = corners[edge].x, ay = corners[edge].y;
       float bx = corners[j].x, by = corners[j].y;
 
-      CropEdgeGeometry.Projection proj = CropEdgeGeometry.projectOntoSegment(x, y, ax, ay, bx, by);
-      if (proj.perpDist > touchRadius) continue;
-      if (proj.t < DEAD || proj.t > (1f - DEAD)) continue;
+      float ex = bx - ax, ey = by - ay;
+      float lenSq = ex * ex + ey * ey;
+      if (lenSq < 1e-6f) continue;
 
-      // Determine which axis this edge represents
-      // Edges 0 (top) and 2 (bottom) → insert in topInserted / bottomInserted pair
-      // Edges 1 (right) and 3 (left) → insert in rightInserted / leftInserted pair
-      boolean isTopBottom = (edge == 0 || edge == 2);
+      float t = ((x - ax) * ex + (y - ay) * ey) / lenSq;
+      if (t < DEAD || t > 1f - DEAD) continue;
 
-      List<float[]> primaryList = isTopBottom ? topInserted : rightInserted;
-      List<float[]> mirrorList = isTopBottom ? bottomInserted : leftInserted;
-
-      if (primaryList.size() >= 2) {
-        // Show Toast-like feedback (best-effort)
-        try {
-          android.widget.Toast.makeText(
-                  getContext(),
-                  "Maximum 2 vertex pairs reached",
-                  android.widget.Toast.LENGTH_SHORT)
-              .show();
-        } catch (Throwable ignore) {
-          // best-effort
-        }
-        return;
+      float qx = ax + t * ex, qy = ay + t * ey;
+      float dist = (float) Math.hypot(x - qx, y - qy);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestEdge = edge;
+        bestT = t;
       }
+    }
 
-      float t = proj.t;
+    if (bestEdge < 0) return;
 
-      // Compute relative coords for the primary point (on the hit edge)
-      // and the mirror point on the opposite edge (edge+2)%4.
-      float[] primaryRel;
-      float[] mirrorRel;
+    // Determine axis
+    boolean isTopBottom = (bestEdge == 0 || bestEdge == 2);
+    List<float[]> primaryList = isTopBottom ? topInserted : rightInserted;
+    List<float[]> mirrorList  = isTopBottom ? bottomInserted : leftInserted;
 
-      if (isTopBottom) {
-        // Both edge 0 (top: TL→TR) and edge 2 (bottom: BR→BL) generate a synchronized
-        // pair: one point on the top edge and one on the bottom edge at the same
-        // proportional position. For edge 2 the parametric direction is reversed.
-        float tlRx = relativeCorners[0][0], tlRy = relativeCorners[0][1];
-        float trRx = relativeCorners[1][0], trRy = relativeCorners[1][1];
-        float brRx = relativeCorners[2][0], brRy = relativeCorners[2][1];
-        float blRx = relativeCorners[3][0], blRy = relativeCorners[3][1];
-
-        float topT = (edge == 0) ? t : (1f - t);
-
-        // primaryRel → topInserted, mirrorRel → bottomInserted
-        primaryRel = new float[] {
-            tlRx + topT * (trRx - tlRx),
-            tlRy + topT * (trRy - tlRy)
-        };
-        mirrorRel = new float[] {
-            blRx + topT * (brRx - blRx),
-            blRy + topT * (brRy - blRy)
-        };
-      } else {
-        // Both edge 1 (right: TR→BR) and edge 3 (left: BL→TL) generate a pair at the
-        // same proportional position along the right/left edges.
-        float trRx = relativeCorners[1][0], trRy = relativeCorners[1][1];
-        float brRx = relativeCorners[2][0], brRy = relativeCorners[2][1];
-        float blRx = relativeCorners[3][0], blRy = relativeCorners[3][1];
-        float tlRx = relativeCorners[0][0], tlRy = relativeCorners[0][1];
-
-        float rightT = (edge == 1) ? t : (1f - t);
-
-        // primaryRel → rightInserted, mirrorRel → leftInserted
-        primaryRel = new float[] {
-            trRx + rightT * (brRx - trRx),
-            trRy + rightT * (brRy - trRy)
-        };
-        mirrorRel = new float[] {
-            tlRx + rightT * (blRx - tlRx),
-            tlRy + rightT * (blRy - tlRy)
-        };
-      }
-
-      // Insert at sorted position (by x-coord for top/bottom, by y-coord for right/left)
-      int insertIdx = 0;
-      if (isTopBottom) {
-        while (insertIdx < primaryList.size()
-            && primaryList.get(insertIdx)[0] < primaryRel[0]) {
-          insertIdx++;
-        }
-      } else {
-        while (insertIdx < primaryList.size()
-            && primaryList.get(insertIdx)[1] < primaryRel[1]) {
-          insertIdx++;
-        }
-      }
-      primaryList.add(insertIdx, primaryRel);
-      mirrorList.add(insertIdx, mirrorRel);
-
-      firePolygonChanged();
-      invalidate();
+    if (primaryList.size() >= 2) {
+      try {
+        android.widget.Toast.makeText(getContext(),
+                "Maximum 2 vertex pairs reached",
+                android.widget.Toast.LENGTH_SHORT).show();
+      } catch (Throwable ignore) {}
       return;
     }
+
+    float t = bestT;
+    float[] primaryRel;
+    float[] mirrorRel;
+
+    if (isTopBottom) {
+      float tlRx = relativeCorners[0][0], tlRy = relativeCorners[0][1];
+      float trRx = relativeCorners[1][0], trRy = relativeCorners[1][1];
+      float brRx = relativeCorners[2][0], brRy = relativeCorners[2][1];
+      float blRx = relativeCorners[3][0], blRy = relativeCorners[3][1];
+
+      float topT = (bestEdge == 0) ? t : (1f - t);
+      primaryRel = new float[]{
+          tlRx + topT * (trRx - tlRx),
+          tlRy + topT * (trRy - tlRy)
+      };
+      mirrorRel = new float[]{
+          blRx + topT * (brRx - blRx),
+          blRy + topT * (brRy - blRy)
+      };
+    } else {
+      float trRx = relativeCorners[1][0], trRy = relativeCorners[1][1];
+      float brRx = relativeCorners[2][0], brRy = relativeCorners[2][1];
+      float blRx = relativeCorners[3][0], blRy = relativeCorners[3][1];
+      float tlRx = relativeCorners[0][0], tlRy = relativeCorners[0][1];
+
+      float rightT = (bestEdge == 1) ? t : (1f - t);
+      primaryRel = new float[]{
+          trRx + rightT * (brRx - trRx),
+          trRy + rightT * (brRy - trRy)
+      };
+      mirrorRel = new float[]{
+          tlRx + rightT * (blRx - tlRx),
+          tlRy + rightT * (blRy - tlRy)
+      };
+    }
+
+    int insertIdx = 0;
+    if (isTopBottom) {
+      while (insertIdx < primaryList.size()
+              && primaryList.get(insertIdx)[0] < primaryRel[0]) insertIdx++;
+    } else {
+      while (insertIdx < primaryList.size()
+              && primaryList.get(insertIdx)[1] < primaryRel[1]) insertIdx++;
+    }
+    primaryList.add(insertIdx, primaryRel);
+    mirrorList.add(insertIdx, mirrorRel);
+
+    firePolygonChanged();
+    invalidate();
   }
 
   /**
@@ -4620,40 +4610,22 @@ public class TrapezoidSelectionView extends View {
             }
           }
         } else if (activeScaleEdgeId >= 100 && activeScaleEdgeId < 200) {
-          // Inner vertical edge
+          // Inner vertical edge: translate the whole line by the drag offset
           int i = activeScaleEdgeId - 100;
           if (i < topInserted.size()) {
-            float origLen = (float) Math.hypot(
-                scaleEdgeBx - scaleEdgeAx, scaleEdgeBy - scaleEdgeAy);
-            float newHalfLen = origLen * 0.5f + dAlong * 0.5f;
-            if (newHalfLen > 2f) {
-              float newTopX = scaleEdgeMidX - newHalfLen * scaleEdgeDirX;
-              float newTopY = scaleEdgeMidY - newHalfLen * scaleEdgeDirY;
-              float newBotX = scaleEdgeMidX + newHalfLen * scaleEdgeDirX;
-              float newBotY = scaleEdgeMidY + newHalfLen * scaleEdgeDirY;
-              topInserted.get(i)[0] = newTopX / (float) w;
-              topInserted.get(i)[1] = newTopY / (float) h;
-              bottomInserted.get(i)[0] = newBotX / (float) w;
-              bottomInserted.get(i)[1] = newBotY / (float) h;
-            }
+            topInserted.get(i)[0]    = Math.max(0f, Math.min(1f, (scaleEdgeAx + dx) / w));
+            topInserted.get(i)[1]    = Math.max(0f, Math.min(1f, (scaleEdgeAy + dy) / h));
+            bottomInserted.get(i)[0] = Math.max(0f, Math.min(1f, (scaleEdgeBx + dx) / w));
+            bottomInserted.get(i)[1] = Math.max(0f, Math.min(1f, (scaleEdgeBy + dy) / h));
           }
         } else if (activeScaleEdgeId >= 200) {
-          // Inner horizontal edge
+          // Inner horizontal edge: translate the whole line by the drag offset
           int j = activeScaleEdgeId - 200;
           if (j < rightInserted.size()) {
-            float origLen = (float) Math.hypot(
-                scaleEdgeBx - scaleEdgeAx, scaleEdgeBy - scaleEdgeAy);
-            float newHalfLen = origLen * 0.5f + dAlong * 0.5f;
-            if (newHalfLen > 2f) {
-              float newRgtX = scaleEdgeMidX - newHalfLen * scaleEdgeDirX;
-              float newRgtY = scaleEdgeMidY - newHalfLen * scaleEdgeDirY;
-              float newLftX = scaleEdgeMidX + newHalfLen * scaleEdgeDirX;
-              float newLftY = scaleEdgeMidY + newHalfLen * scaleEdgeDirY;
-              rightInserted.get(j)[0] = newRgtX / (float) w;
-              rightInserted.get(j)[1] = newRgtY / (float) h;
-              leftInserted.get(j)[0] = newLftX / (float) w;
-              leftInserted.get(j)[1] = newLftY / (float) h;
-            }
+            rightInserted.get(j)[0] = Math.max(0f, Math.min(1f, (scaleEdgeAx + dx) / w));
+            rightInserted.get(j)[1] = Math.max(0f, Math.min(1f, (scaleEdgeAy + dy) / h));
+            leftInserted.get(j)[0]  = Math.max(0f, Math.min(1f, (scaleEdgeBx + dx) / w));
+            leftInserted.get(j)[1]  = Math.max(0f, Math.min(1f, (scaleEdgeBy + dy) / h));
           }
         }
 

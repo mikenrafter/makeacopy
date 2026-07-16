@@ -500,6 +500,12 @@
     <string name="crop_snap_toggle_cd" tools:ignore="MissingTranslation">Toggle right-angle snap</string>
     <string name="crop_snap_toggle_on" tools:ignore="MissingTranslation">Right-angle snap on</string>
     <string name="crop_snap_toggle_off" tools:ignore="MissingTranslation">Right-angle snap off</string>
+    <!-- Crop controls toolbar: content descriptions for the 5 new buttons -->
+    <string name="crop_edge_lock_cd" tools:ignore="MissingTranslation">Toggle edge-length lock</string>
+    <string name="crop_add_vertex_cd" tools:ignore="MissingTranslation">Add vertex mode</string>
+    <string name="crop_remove_vertex_cd" tools:ignore="MissingTranslation">Remove vertex mode</string>
+    <string name="crop_scale_edges_cd" tools:ignore="MissingTranslation">Scale edges mode</string>
+    <string name="crop_columnar_split_cd" tools:ignore="MissingTranslation">Columnar split mode</string>
     <string name="search_scans">Search scans</string>
 
     <!-- ── Setting Profiles (Feature 1) ───────────────────────────────────── -->

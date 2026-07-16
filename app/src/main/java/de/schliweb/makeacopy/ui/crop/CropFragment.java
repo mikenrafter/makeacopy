@@ -32,6 +32,10 @@ import androidx.navigation.Navigation;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import de.schliweb.makeacopy.R;
 import de.schliweb.makeacopy.databinding.FragmentCropBinding;
+import de.schliweb.makeacopy.ui.crop.AngleSnapMode;
+import de.schliweb.makeacopy.ui.crop.CropInteractionMode;
+import de.schliweb.makeacopy.ui.crop.CropPolygonState;
+import de.schliweb.makeacopy.ui.crop.EdgeLengthLockMode;
 import de.schliweb.makeacopy.ui.camera.CameraViewModel;
 import de.schliweb.makeacopy.utils.image.BitmapUtils;
 import de.schliweb.makeacopy.utils.image.CoordinateTransformUtils;
@@ -323,6 +327,8 @@ public class CropFragment extends Fragment {
     // Snap-to-Right-Angle toggle (FR #72 companion; see docs/fr72_edit_shape_from_export_concept.md
     // §5)
     setupSnapToggleButton();
+    setupEdgeLockButton();
+    setupInteractionModeButtons();
 
     // Bitmap-Change
     cropViewModel
@@ -665,6 +671,15 @@ public class CropFragment extends Fragment {
         return;
       }
       binding.trapezoidSelection.setCornersFromImageCoordinates(pts);
+      // Restore full polygon state (mode, edge locks, etc.) from the persisted VM value if present.
+      try {
+        CropPolygonState poly = cropViewModel.getPolygonState().getValue();
+        if (poly != null) {
+          binding.trapezoidSelection.restorePolygonState(poly);
+        }
+      } catch (Throwable ignore) {
+        // Best-effort; failure is non-critical
+      }
       reEditCornersRestored = true;
       android.util.Log.d(TAG, "[FR72] Re-Edit: pre-populated trapezoid from persisted corners");
     } catch (Throwable t) {
@@ -886,6 +901,14 @@ public class CropFragment extends Fragment {
         int urDeg = urVal == null ? 0 : urVal;
         cropViewModel.setLastAcceptedCornersOriginal(accepted);
         cropViewModel.setLastAcceptedUserRotationDeg(urDeg);
+        // Persist polygon state (vertex count, interaction mode, edge locks) so Re-Edit can restore
+        // the full shape configuration, not just corner positions.
+        try {
+          CropPolygonState poly = binding.trapezoidSelection.getPolygonState();
+          cropViewModel.setPolygonState(poly);
+        } catch (Throwable ignore) {
+          // Best-effort; failure is non-critical
+        }
       } catch (Throwable t) {
         android.util.Log.w(TAG, LP + "performCrop: persisting accepted corners failed: " + t);
       }
@@ -1119,33 +1142,26 @@ public class CropFragment extends Fragment {
   }
 
   /**
-   * Wires up the Snap-to-Right-Angle toggle button. The visible state mirrors {@link
-   * FeatureFlags#isCropSnapRightAngleEnabled()}; clicking flips the persisted preference via {@link
-   * CropPrefsHelper#setSnapRightAngleEnabled(android.content.Context, boolean)} and updates the
-   * in-memory cache via {@link FeatureFlags#setCropSnapRightAngleEnabled(boolean)}. The button uses
-   * {@link View#setSelected(boolean)} for visual feedback (tinted accent when active) and announces
-   * the new state for accessibility. The trapezoid view is invalidated so any active snap highlight
-   * disappears when the user turns the assist off mid-drag.
+   * Wires up the Snap-to-Right-Angle toggle button as a 3-way cycle through {@link AngleSnapMode}
+   * values (FREE → RIGHT_ANGLE → PARALLELOGRAM). The persisted mode is loaded from {@link
+   * CropPrefsHelper} on entry and restored to both the in-memory {@link FeatureFlags} cache and the
+   * {@link TrapezoidSelectionView}. Each click advances to the next mode via {@link
+   * AngleSnapMode#next()}, persists the new value, and updates the visual state.
    */
   private void setupSnapToggleButton() {
     if (binding == null) return;
-    // Hydrate the in-memory cache from persistent storage so the View can read it Context-free.
-    boolean persisted = CropPrefsHelper.getSnapRightAngleEnabled(requireContext());
-    FeatureFlags.setCropSnapRightAngleEnabled(persisted);
-    applySnapToggleVisuals(persisted);
+    AngleSnapMode initial = CropPrefsHelper.getAngleSnapMode(requireContext());
+    FeatureFlags.setCropAngleSnapMode(initial);
+    binding.trapezoidSelection.setAngleSnapMode(initial);
+    applySnapToggleVisuals(initial);
     binding.cropSnapToggleButton.setOnClickListener(
         v -> {
-          boolean newState = !FeatureFlags.isCropSnapRightAngleEnabled();
-          FeatureFlags.setCropSnapRightAngleEnabled(newState);
-          CropPrefsHelper.setSnapRightAngleEnabled(requireContext(), newState);
-          applySnapToggleVisuals(newState);
-          try {
-            binding.trapezoidSelection.invalidate();
-          } catch (Throwable ignore) {
-            // Best-effort; failure is non-critical
-          }
-          String msg =
-              getString(newState ? R.string.crop_snap_toggle_on : R.string.crop_snap_toggle_off);
+          AngleSnapMode next = FeatureFlags.getCropAngleSnapMode().next();
+          FeatureFlags.setCropAngleSnapMode(next);
+          CropPrefsHelper.setAngleSnapMode(requireContext(), next);
+          binding.trapezoidSelection.setAngleSnapMode(next);
+          applySnapToggleVisuals(next);
+          String msg = next.name();
           try {
             android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_SHORT)
                 .show();
@@ -1160,8 +1176,9 @@ public class CropFragment extends Fragment {
         });
   }
 
-  private void applySnapToggleVisuals(boolean active) {
+  private void applySnapToggleVisuals(AngleSnapMode mode) {
     if (binding == null) return;
+    boolean active = mode != AngleSnapMode.FREE;
     binding.cropSnapToggleButton.setSelected(active);
     int tint;
     if (active) {
@@ -1184,6 +1201,58 @@ public class CropFragment extends Fragment {
     }
     androidx.core.widget.ImageViewCompat.setImageTintList(
         binding.cropSnapToggleButton, android.content.res.ColorStateList.valueOf(tint));
+  }
+
+  // ── Task 3b: Edge-length lock button ──────────────────────────────────────
+
+  private void setupEdgeLockButton() {
+    EdgeLengthLockMode initial = CropPrefsHelper.getEdgeLengthLockMode(requireContext());
+    binding.trapezoidSelection.setEdgeLengthLockMode(initial);
+    applyEdgeLockVisuals(initial);
+    binding.cropEdgeLockButton.setOnClickListener(
+        v -> {
+          EdgeLengthLockMode cur = CropPrefsHelper.getEdgeLengthLockMode(requireContext());
+          EdgeLengthLockMode next;
+          if (cur == EdgeLengthLockMode.NONE) next = EdgeLengthLockMode.LOCK_HORIZONTAL;
+          else if (cur == EdgeLengthLockMode.LOCK_HORIZONTAL) next = EdgeLengthLockMode.LOCK_VERTICAL;
+          else next = EdgeLengthLockMode.NONE;
+          CropPrefsHelper.setEdgeLengthLockMode(requireContext(), next);
+          binding.trapezoidSelection.setEdgeLengthLockMode(next);
+          applyEdgeLockVisuals(next);
+        });
+  }
+
+  private void applyEdgeLockVisuals(EdgeLengthLockMode mode) {
+    if (binding == null) return;
+    binding.cropEdgeLockButton.setSelected(mode != EdgeLengthLockMode.NONE);
+  }
+
+  // ── Task 3c: Interaction mode buttons ─────────────────────────────────────
+
+  private void setupInteractionModeButtons() {
+    setupInteractionModeButton(binding.cropAddVertexButton, CropInteractionMode.ADD_VERTEX);
+    setupInteractionModeButton(binding.cropRemoveVertexButton, CropInteractionMode.REMOVE_VERTEX);
+    setupInteractionModeButton(binding.cropScaleEdgesButton, CropInteractionMode.SCALE_EDGES);
+    setupInteractionModeButton(binding.cropColumnarSplitButton, CropInteractionMode.COLUMNAR_SPLIT);
+  }
+
+  private void setupInteractionModeButton(android.widget.ImageButton btn, CropInteractionMode mode) {
+    btn.setOnClickListener(
+        v -> {
+          CropInteractionMode cur = binding.trapezoidSelection.getInteractionMode();
+          CropInteractionMode next = (cur == mode) ? CropInteractionMode.STANDARD : mode;
+          binding.trapezoidSelection.setInteractionMode(next);
+          updateInteractionModeButtons();
+        });
+  }
+
+  private void updateInteractionModeButtons() {
+    if (binding == null) return;
+    CropInteractionMode mode = binding.trapezoidSelection.getInteractionMode();
+    binding.cropAddVertexButton.setSelected(mode == CropInteractionMode.ADD_VERTEX);
+    binding.cropRemoveVertexButton.setSelected(mode == CropInteractionMode.REMOVE_VERTEX);
+    binding.cropScaleEdgesButton.setSelected(mode == CropInteractionMode.SCALE_EDGES);
+    binding.cropColumnarSplitButton.setSelected(mode == CropInteractionMode.COLUMNAR_SPLIT);
   }
 
   private void showAspectChooserDialog() {

@@ -189,20 +189,97 @@
             app:layout_constraintEnd_toEndOf="parent"
             android:layout_marginEnd="8dp"/>
 
-    <!-- Snap-to-Right-Angle Toggle (FR #72 companion): toggles the runtime feature flag.
-         Activated state is reflected via android:selected (tint changes via state list). -->
-    <ImageButton
-            android:id="@+id/crop_snap_toggle_button"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/crop_snap_toggle_cd"
-            android:padding="8dp"
-            android:src="@drawable/ic_right_angle"
-            app:tint="?attr/colorControlNormal"
-            app:tooltipText="@string/crop_snap_toggle_cd"
+    <!-- Crop controls toolbar: scrollable row of 6 mode/assist buttons.
+         Replaces the old standalone snap toggle; sits in the same constraint slot
+         (aligned with rotation_button_bar top/bottom, left of crop_aspect_button). -->
+    <HorizontalScrollView
+            android:id="@+id/crop_controls_scroll"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:scrollbars="none"
             app:layout_constraintTop_toTopOf="@id/rotation_button_bar"
             app:layout_constraintBottom_toBottomOf="@id/rotation_button_bar"
+            app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toStartOf="@id/crop_aspect_button"
-            android:layout_marginEnd="4dp"/>
+            android:layout_marginEnd="4dp">
+
+        <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+            <!-- Angle-snap cycle (FREE → RIGHT_ANGLE → PARALLELOGRAM) -->
+            <ImageButton
+                    android:id="@+id/crop_snap_toggle_button"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/crop_snap_toggle_cd"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_right_angle"
+                    app:tint="?attr/colorControlNormal"
+                    app:tooltipText="@string/crop_snap_toggle_cd"/>
+
+            <!-- Edge-length lock cycle (NONE → LOCK_HORIZONTAL → LOCK_VERTICAL) -->
+            <ImageButton
+                    android:id="@+id/crop_edge_lock_button"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/crop_edge_lock_cd"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_tune"
+                    app:tint="?attr/colorControlNormal"
+                    app:tooltipText="@string/crop_edge_lock_cd"/>
+
+            <!-- Add-vertex mode toggle -->
+            <ImageButton
+                    android:id="@+id/crop_add_vertex_button"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/crop_add_vertex_cd"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_add"
+                    app:tint="?attr/colorControlNormal"
+                    app:tooltipText="@string/crop_add_vertex_cd"/>
+
+            <!-- Remove-vertex mode toggle -->
+            <ImageButton
+                    android:id="@+id/crop_remove_vertex_button"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/crop_remove_vertex_cd"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_close"
+                    app:tint="?attr/colorControlNormal"
+                    app:tooltipText="@string/crop_remove_vertex_cd"/>
+
+            <!-- Scale-edges mode toggle -->
+            <ImageButton
+                    android:id="@+id/crop_scale_edges_button"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/crop_scale_edges_cd"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_zoom_24"
+                    app:tint="?attr/colorControlNormal"
+                    app:tooltipText="@string/crop_scale_edges_cd"/>
+
+            <!-- Columnar-split mode toggle -->
+            <ImageButton
+                    android:id="@+id/crop_columnar_split_button"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/crop_columnar_split_cd"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_document"
+                    app:tint="?attr/colorControlNormal"
+                    app:tooltipText="@string/crop_columnar_split_cd"/>
+
+        </LinearLayout>
+    </HorizontalScrollView>
 </androidx.constraintlayout.widget.ConstraintLayout>

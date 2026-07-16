@@ -448,6 +448,229 @@ public class TrapezoidSelectionView extends View {
   private float edgeSnapEnterEpsDp = 3f; // enter threshold in dp (soft)
   private int edgeGlideEngageDelayMs = 120; // engage delay in ms
 
+  // =====================================================================
+  // Phase 0: Interaction-mode enums and fields (Features 2a + 3b–3d)
+  // =====================================================================
+
+  /** High-level interaction mode controlling which touch handler is active. */
+  public enum InteractionMode {
+    /** Default: corner drag + edge drag (existing behaviour). */
+    DEFAULT,
+    /** Tap on outer edge to add a vertex pair (top+bottom or right+left). */
+    ADD_VERTEX,
+    /** Tap on inner edge to remove the vertex pair. */
+    REMOVE_VERTEX,
+    /** Drag any edge midpoint (outer or inner) to scale the edge. */
+    SCALE_EDGES,
+    /** Tap inner vertical edge to toggle it as a column-split boundary. */
+    COLUMNAR_SPLIT
+  }
+
+  /** Angle-snap mode for corner and edge drag. */
+  public enum AngleSnapMode {
+    /** No angle snapping (default). */
+    NONE,
+    /** Snap adjacent edges to right angles (existing FR-72 behaviour). */
+    RIGHT_ANGLE,
+    /** Move opposite corner / opposite edge in parallel (parallelogram). */
+    PARALLELOGRAM
+  }
+
+  /** Edge-length lock mode for corner drag. */
+  public enum EdgeLengthLockMode {
+    /** No locking (default). */
+    NONE,
+    /** Lock the horizontal edge (top or bottom) adjacent to the dragged corner. */
+    LOCK_HORIZONTAL,
+    /** Lock the vertical edge (left or right) adjacent to the dragged corner. */
+    LOCK_VERTICAL
+  }
+
+  /** Current interaction mode (default: DEFAULT). */
+  private InteractionMode interactionMode = InteractionMode.DEFAULT;
+
+  /** Current angle-snap mode (default: NONE). */
+  private AngleSnapMode angleSnapMode = AngleSnapMode.NONE;
+
+  /** Current edge-length lock mode (default: NONE). */
+  private EdgeLengthLockMode edgeLengthLockMode = EdgeLengthLockMode.NONE;
+
+  /**
+   * Locked edge length (px) captured at ACTION_DOWN during corner drag. -1 when no lock is active.
+   */
+  private float lockedEdgeLength = -1f;
+
+  // Inner vertex lists: relative [rx, ry] coords along each edge
+  /** Inserted vertex positions on the top outer edge (relative coords). */
+  private final java.util.List<float[]> topInserted = new java.util.ArrayList<>();
+
+  /** Mirror positions on the bottom outer edge (relative coords). */
+  private final java.util.List<float[]> bottomInserted = new java.util.ArrayList<>();
+
+  /** Inserted vertex positions on the right outer edge (relative coords). */
+  private final java.util.List<float[]> rightInserted = new java.util.ArrayList<>();
+
+  /** Mirror positions on the left outer edge (relative coords). */
+  private final java.util.List<float[]> leftInserted = new java.util.ArrayList<>();
+
+  /**
+   * Set of inner vertical edge indices (into topInserted/bottomInserted) that are marked as
+   * column-split boundaries.
+   */
+  private final java.util.Set<Integer> columnSplitIndices = new java.util.HashSet<>();
+
+  /**
+   * Active edge ID for SCALE_EDGES mode. 0-3 = outer edge, 100+i = inner vertical edge i, 200+j =
+   * inner horizontal edge j, -1 = none.
+   */
+  private int activeScaleEdgeId = -1;
+
+  // Frozen endpoint/midpoint/direction for the active scale edge (ACTION_DOWN snapshot)
+  private float scaleEdgeAx, scaleEdgeAy, scaleEdgeBx, scaleEdgeBy;
+  private float scaleEdgeMidX, scaleEdgeMidY;
+  private float scaleEdgeDirX, scaleEdgeDirY, scaleEdgeNormX, scaleEdgeNormY;
+
+  // Parallelogram-mode snapshot at ACTION_DOWN for corner drag
+  private final float[] parallelAnchorXs = new float[4];
+  private final float[] parallelAnchorYs = new float[4];
+
+  /** Listener notified after any polygon topology change (vertex add/remove/split toggle). */
+  @Nullable private Runnable polygonChangedListener;
+
+  // Inner-grid paint objects (initialised lazily in initInnerGridPaints())
+  @Nullable private Paint innerGridPaint;
+  @Nullable private Paint columnSplitPaint;
+
+  /** Set the listener called after polygon topology changes. */
+  public void setPolygonChangedListener(@Nullable Runnable listener) {
+    this.polygonChangedListener = listener;
+  }
+
+  private void firePolygonChanged() {
+    if (polygonChangedListener != null) {
+      try {
+        polygonChangedListener.run();
+      } catch (Throwable t) {
+        Log.w(TAG, "polygonChangedListener threw: " + t.getMessage());
+      }
+    }
+  }
+
+  /** Set the interaction mode. */
+  public void setInteractionMode(@NonNull InteractionMode mode) {
+    this.interactionMode = mode;
+    invalidate();
+  }
+
+  /** Get the current interaction mode. */
+  public InteractionMode getInteractionMode() {
+    return interactionMode;
+  }
+
+  /** Set the angle-snap mode. */
+  public void setAngleSnapMode(@NonNull AngleSnapMode mode) {
+    this.angleSnapMode = mode;
+  }
+
+  /** Get the current angle-snap mode. */
+  public AngleSnapMode getAngleSnapMode() {
+    return angleSnapMode;
+  }
+
+  /** Set the edge-length lock mode. */
+  public void setEdgeLengthLockMode(@NonNull EdgeLengthLockMode mode) {
+    this.edgeLengthLockMode = mode;
+  }
+
+  /** Get the current edge-length lock mode. */
+  public EdgeLengthLockMode getEdgeLengthLockMode() {
+    return edgeLengthLockMode;
+  }
+
+  /**
+   * Serializable snapshot of the full polygon state (corners + inner vertex lists + column-split
+   * indices).
+   */
+  public static final class PolygonState {
+    public final float[][] relativeCorners; // [4][2]
+    public final float[][] topInserted;
+    public final float[][] bottomInserted;
+    public final float[][] rightInserted;
+    public final float[][] leftInserted;
+    public final int[] columnSplitIndices;
+
+    PolygonState(
+        float[][] relativeCorners,
+        float[][] topInserted,
+        float[][] bottomInserted,
+        float[][] rightInserted,
+        float[][] leftInserted,
+        int[] columnSplitIndices) {
+      this.relativeCorners = relativeCorners;
+      this.topInserted = topInserted;
+      this.bottomInserted = bottomInserted;
+      this.rightInserted = rightInserted;
+      this.leftInserted = leftInserted;
+      this.columnSplitIndices = columnSplitIndices;
+    }
+  }
+
+  /** Returns a deep-copy snapshot of the current polygon state. */
+  @NonNull
+  public PolygonState getPolygonState() {
+    float[][] rc = new float[4][2];
+    for (int i = 0; i < 4; i++) {
+      rc[i][0] = relativeCorners[i][0];
+      rc[i][1] = relativeCorners[i][1];
+    }
+    float[][] top = listToArray(topInserted);
+    float[][] bot = listToArray(bottomInserted);
+    float[][] rgt = listToArray(rightInserted);
+    float[][] lft = listToArray(leftInserted);
+    int[] csi = new int[columnSplitIndices.size()];
+    int idx = 0;
+    for (int v : columnSplitIndices) csi[idx++] = v;
+    return new PolygonState(rc, top, bot, rgt, lft, csi);
+  }
+
+  /** Restores the polygon from a previously saved state. */
+  public void restorePolygonState(@NonNull PolygonState state) {
+    int w = getWidth();
+    int h = getHeight();
+    for (int i = 0; i < 4; i++) {
+      relativeCorners[i][0] = state.relativeCorners[i][0];
+      relativeCorners[i][1] = state.relativeCorners[i][1];
+      if (w > 0 && h > 0) {
+        PointF abs = relativeToAbsolute(relativeCorners[i][0], relativeCorners[i][1], w, h);
+        corners[i].set(abs.x, abs.y);
+      }
+    }
+    topInserted.clear();
+    for (float[] p : state.topInserted) topInserted.add(new float[] {p[0], p[1]});
+    bottomInserted.clear();
+    for (float[] p : state.bottomInserted) bottomInserted.add(new float[] {p[0], p[1]});
+    rightInserted.clear();
+    for (float[] p : state.rightInserted) rightInserted.add(new float[] {p[0], p[1]});
+    leftInserted.clear();
+    for (float[] p : state.leftInserted) leftInserted.add(new float[] {p[0], p[1]});
+    columnSplitIndices.clear();
+    for (int v : state.columnSplitIndices) columnSplitIndices.add(v);
+    invalidate();
+  }
+
+  private static float[][] listToArray(java.util.List<float[]> list) {
+    float[][] arr = new float[list.size()][2];
+    for (int i = 0; i < list.size(); i++) {
+      arr[i][0] = list.get(i)[0];
+      arr[i][1] = list.get(i)[1];
+    }
+    return arr;
+  }
+
+  // =====================================================================
+  // End Phase 0 fields
+  // =====================================================================
+
   // Convert dp to px for entry epsilon
   private float edgeSnapEnterEpsPx() {
     return getResources().getDisplayMetrics().density * edgeSnapEnterEpsDp;
@@ -699,7 +922,31 @@ public class TrapezoidSelectionView extends View {
               });
     }
 
+    initInnerGridPaints();
+
     Log.d(TAG, "TrapezoidSelectionView initialized with user guidance");
+  }
+
+  /** Initialise paint objects used for inner grid / column-split lines. */
+  private void initInnerGridPaints() {
+    float density = getResources().getDisplayMetrics().density;
+    float strokeWidth = 2f * density;
+    float dashOn = 8f * density;
+    float dashOff = 4f * density;
+    android.graphics.DashPathEffect dash = new android.graphics.DashPathEffect(
+        new float[] {dashOn, dashOff}, 0f);
+
+    innerGridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    innerGridPaint.setStyle(Paint.Style.STROKE);
+    innerGridPaint.setColor(Color.GRAY);
+    innerGridPaint.setStrokeWidth(strokeWidth);
+    innerGridPaint.setPathEffect(dash);
+
+    columnSplitPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    columnSplitPaint.setStyle(Paint.Style.STROKE);
+    columnSplitPaint.setColor(Color.rgb(30, 144, 255)); // dodger blue
+    columnSplitPaint.setStrokeWidth(strokeWidth);
+    columnSplitPaint.setPathEffect(dash);
   }
 
   /**
@@ -1048,7 +1295,8 @@ public class TrapezoidSelectionView extends View {
    * @return {@code [x, y]} — possibly adjusted to lie on a near-axis edge
    */
   private float[] applyRightAngleSnap(int movingIndex, float x, float y) {
-    if (!de.schliweb.makeacopy.utils.infra.FeatureFlags.isCropSnapRightAngleEnabled()) {
+    if (!de.schliweb.makeacopy.utils.infra.FeatureFlags.isCropSnapRightAngleEnabled()
+        || angleSnapMode != AngleSnapMode.RIGHT_ANGLE) {
       return new float[] {x, y};
     }
     if (movingIndex < 0 || movingIndex >= 4) return new float[] {x, y};
@@ -2419,25 +2667,66 @@ public class TrapezoidSelectionView extends View {
       activeEdgePaint.setStrokeWidth(prevW);
     }
 
-    // Draw small midpoint handles on each edge to indicate that edges (lines) can be dragged.
-    for (int i = 0; i < 4; i++) {
-      int j = (i + 1) % 4;
-      float mx = (corners[i].x + corners[j].x) * 0.5f;
-      float my = (corners[i].y + corners[j].y) * 0.5f;
-      Paint mp = (i == activeEdgeIndex) ? activePaint : edgeHandlePaint;
-      canvas.drawCircle(mx, my, EDGE_HANDLE_RADIUS, mp);
+    // Draw inner grid lines (inserted vertices)
+    if (!topInserted.isEmpty() || !rightInserted.isEmpty()) {
+      drawInnerGridLines(canvas);
     }
 
-    // Draw the corner handles
-    for (int i = 0; i < 4; i++) {
-      // While the magnifier is active, do not draw the active corner as a yellow filled circle.
-      if (isDraggingWithMagnifier && i == activeCornerIndex) {
-        // Skip drawing the active handle to avoid a yellow circle in the magnifier; the white
-        // crosshair suffices.
-        continue;
+    // In COLUMNAR_SPLIT mode: skip outer corner handles and standard edge midpoint handles.
+    // In SCALE_EDGES mode: draw midpoint handles on all edges (outer + inner).
+    if (interactionMode == InteractionMode.COLUMNAR_SPLIT) {
+      // No corner handles, no edge midpoint handles — only inner lines (already drawn above).
+    } else if (interactionMode == InteractionMode.SCALE_EDGES) {
+      // Draw scale-edge midpoint handles for all outer edges
+      for (int i = 0; i < 4; i++) {
+        int j = (i + 1) % 4;
+        float mx = (corners[i].x + corners[j].x) * 0.5f;
+        float my = (corners[i].y + corners[j].y) * 0.5f;
+        boolean isActive = (activeScaleEdgeId == i);
+        canvas.drawCircle(mx, my, EDGE_HANDLE_RADIUS, isActive ? activePaint : edgeHandlePaint);
       }
-      Paint paint = (i == activeCornerIndex) ? activePaint : cornerPaint;
-      canvas.drawCircle(corners[i].x, corners[i].y, CORNER_RADIUS, paint);
+      // Draw scale-edge midpoint handles for inner vertical edges
+      int w = getWidth(), h = getHeight();
+      for (int i = 0; i < topInserted.size(); i++) {
+        PointF top = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], w, h);
+        PointF bot = relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], w, h);
+        float mx = (top.x + bot.x) * 0.5f;
+        float my = (top.y + bot.y) * 0.5f;
+        boolean isActive = (activeScaleEdgeId == 100 + i);
+        canvas.drawCircle(mx, my, EDGE_HANDLE_RADIUS, isActive ? activePaint : edgeHandlePaint);
+      }
+      // Draw scale-edge midpoint handles for inner horizontal edges
+      for (int j = 0; j < rightInserted.size(); j++) {
+        PointF rgt = relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], w, h);
+        PointF lft = relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], w, h);
+        float mx = (rgt.x + lft.x) * 0.5f;
+        float my = (rgt.y + lft.y) * 0.5f;
+        boolean isActive = (activeScaleEdgeId == 200 + j);
+        canvas.drawCircle(mx, my, EDGE_HANDLE_RADIUS, isActive ? activePaint : edgeHandlePaint);
+      }
+    } else {
+      // Draw small midpoint handles on each edge to indicate that edges (lines) can be dragged.
+      for (int i = 0; i < 4; i++) {
+        int j = (i + 1) % 4;
+        float mx = (corners[i].x + corners[j].x) * 0.5f;
+        float my = (corners[i].y + corners[j].y) * 0.5f;
+        Paint mp = (i == activeEdgeIndex) ? activePaint : edgeHandlePaint;
+        canvas.drawCircle(mx, my, EDGE_HANDLE_RADIUS, mp);
+      }
+    }
+
+    // Draw the corner handles (skip in COLUMNAR_SPLIT mode)
+    if (interactionMode != InteractionMode.COLUMNAR_SPLIT) {
+      for (int i = 0; i < 4; i++) {
+        // While the magnifier is active, do not draw the active corner as a yellow filled circle.
+        if (isDraggingWithMagnifier && i == activeCornerIndex) {
+          // Skip drawing the active handle to avoid a yellow circle in the magnifier; the white
+          // crosshair suffices.
+          continue;
+        }
+        Paint paint = (i == activeCornerIndex) ? activePaint : cornerPaint;
+        canvas.drawCircle(corners[i].x, corners[i].y, CORNER_RADIUS, paint);
+      }
     }
 
     // Draw a simple crosshair at active corner while dragging (pairs well with magnifier)
@@ -2454,8 +2743,8 @@ public class TrapezoidSelectionView extends View {
       canvas.drawLine(cx, cy - len, cx, cy + len, crosshairPaint);
     }
 
-    // Draw corner indices (avoid drawing the active corner's digit while magnifier is active so it
-    // doesn't appear inside the loupe)
+    // Draw corner indices (avoid in COLUMNAR_SPLIT mode; avoid active corner digit with magnifier)
+    if (interactionMode != InteractionMode.COLUMNAR_SPLIT) {
     indexTextPaint.setColor(Color.WHITE);
     indexTextPaint.setTextSize(40);
     indexTextPaint.setTextAlign(Paint.Align.CENTER);
@@ -2465,6 +2754,7 @@ public class TrapezoidSelectionView extends View {
       }
       canvas.drawText(String.valueOf(i), corners[i].x, corners[i].y + 15, indexTextPaint);
     }
+    } // end if (interactionMode != COLUMNAR_SPLIT)
 
     // Draw user guidance hints
     drawUserGuidance(canvas);
@@ -2794,6 +3084,11 @@ public class TrapezoidSelectionView extends View {
     float x = touchLocalScratch[0];
     float y = touchLocalScratch[1];
 
+    // Dispatch to mode-specific handlers when not in DEFAULT mode.
+    if (interactionMode != InteractionMode.DEFAULT) {
+      return handleInteractionModeTouch(event, x, y);
+    }
+
     switch (event.getAction()) {
       case MotionEvent.ACTION_DOWN:
         // Prime exclusion even before we know if a handle is active
@@ -2813,6 +3108,23 @@ public class TrapezoidSelectionView extends View {
         // Check if a corner was touched
         activeCornerIndex = findCornerIndex(x, y);
         if (activeCornerIndex != -1) {
+          // Snapshot all corners for parallelogram mode
+          if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+            for (int i = 0; i < 4; i++) {
+              parallelAnchorXs[i] = corners[i].x;
+              parallelAnchorYs[i] = corners[i].y;
+            }
+          }
+          // Edge-length lock: capture the length of the adjacent edge at touch-down
+          lockedEdgeLength = -1f;
+          if (edgeLengthLockMode != EdgeLengthLockMode.NONE) {
+            int neighbor = getLockedEdgeNeighbor(activeCornerIndex, edgeLengthLockMode);
+            if (neighbor >= 0) {
+              float ldx = corners[activeCornerIndex].x - corners[neighbor].x;
+              float ldy = corners[activeCornerIndex].y - corners[neighbor].y;
+              lockedEdgeLength = (float) Math.sqrt(ldx * ldx + ldy * ldy);
+            }
+          }
           // Mark that user has edited corners (suppresses DocQuad re-init)
           userHasEdited = true;
           // Mark that the user is adjusting and cancel any pending idle-clear
@@ -3030,6 +3342,46 @@ public class TrapezoidSelectionView extends View {
           tx = snapped[0];
           ty = snapped[1];
 
+          // Edge-length lock: constrain dragged corner to an arc of radius lockedEdgeLength
+          // around the fixed neighbor corner.
+          if (lockedEdgeLength > 0f) {
+            int neighbor = getLockedEdgeNeighbor(activeCornerIndex, edgeLengthLockMode);
+            if (neighbor >= 0) {
+              float ax = corners[neighbor].x, ay = corners[neighbor].y;
+              float ddx = tx - ax, ddy = ty - ay;
+              float d = (float) Math.hypot(ddx, ddy);
+              if (d > 1e-3f) {
+                tx = ax + ddx / d * lockedEdgeLength;
+                ty = ay + ddy / d * lockedEdgeLength;
+              }
+            }
+          }
+
+          // Parallelogram mode: also move the diagonally opposite corner by the same delta.
+          if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+            float origX = parallelAnchorXs[activeCornerIndex];
+            float origY = parallelAnchorYs[activeCornerIndex];
+            float deltax = tx - origX;
+            float deltay = ty - origY;
+            int opposite = (activeCornerIndex + 2) % 4;
+            float newOppX = parallelAnchorXs[opposite] + deltax;
+            float newOppY = parallelAnchorYs[opposite] + deltay;
+            // Quick validity check before accepting both moves
+            float[] testXs = new float[4];
+            float[] testYs = new float[4];
+            for (int i = 0; i < 4; i++) {
+              testXs[i] = corners[i].x;
+              testYs[i] = corners[i].y;
+            }
+            testXs[activeCornerIndex] = tx;
+            testYs[activeCornerIndex] = ty;
+            testXs[opposite] = newOppX;
+            testYs[opposite] = newOppY;
+            if (CropEdgeGeometry.isQuadValid(testXs, testYs)) {
+              updateCorner(opposite, newOppX, newOppY);
+            }
+          }
+
           // Use updateCorner to maintain both absolute and relative coordinates
           updateCorner(activeCornerIndex, tx, ty);
 
@@ -3085,6 +3437,7 @@ public class TrapezoidSelectionView extends View {
           }
           updateSystemGestureExclusion();
 
+          boolean mirrorOpposite = (angleSnapMode == AngleSnapMode.PARALLELOGRAM);
           CropEdgeGeometry.EdgeTranslation res =
               CropEdgeGeometry.applyEdgeTranslation(
                   edgeAnchorXs,
@@ -3095,15 +3448,21 @@ public class TrapezoidSelectionView extends View {
                   edgeAnchorNx,
                   edgeAnchorNy,
                   x,
-                  y);
+                  y,
+                  mirrorOpposite);
           if (res.applied) {
-            // Update both endpoints via updateCorner so absolute, relative, and
-            // gesture-exclusion state stay in sync. updateCorner soft-clamps to
-            // image bounds (with off-screen tolerance) when feasible.
-            int a = activeEdgeIndex;
-            int b = (activeEdgeIndex + 1) % 4;
-            updateCorner(a, res.xs[a], res.ys[a]);
-            updateCorner(b, res.xs[b], res.ys[b]);
+            // Update endpoints via updateCorner so absolute, relative, and
+            // gesture-exclusion state stay in sync. In parallelogram mode all 4 corners move.
+            if (mirrorOpposite) {
+              for (int i = 0; i < 4; i++) {
+                updateCorner(i, res.xs[i], res.ys[i]);
+              }
+            } else {
+              int a = activeEdgeIndex;
+              int b = (activeEdgeIndex + 1) % 4;
+              updateCorner(a, res.xs[a], res.ys[a]);
+              updateCorner(b, res.xs[b], res.ys[b]);
+            }
           }
           if (debugLogsEnabled) {
             Log.d(
@@ -3984,4 +4343,501 @@ public class TrapezoidSelectionView extends View {
           delay);
     }
   }
+
+  // =====================================================================
+  // Phase 1: Implementations for new controls (Features 2a + 3b–3d)
+  // =====================================================================
+
+  /**
+   * Main dispatch for non-DEFAULT interaction modes. Routes touch events to the appropriate handler
+   * based on {@link #interactionMode}.
+   */
+  private boolean handleInteractionModeTouch(MotionEvent event, float x, float y) {
+    switch (interactionMode) {
+      case ADD_VERTEX:
+        return handleAddVertexTouch(event, x, y);
+      case REMOVE_VERTEX:
+        return handleRemoveVertexTouch(event, x, y);
+      case SCALE_EDGES:
+        return handleScaleEdgesTouch(event, x, y);
+      case COLUMNAR_SPLIT:
+        return handleColumnarSplitTouch(event, x, y);
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * ADD_VERTEX mode: on ACTION_DOWN, find the outer edge closest to the touch point and insert a
+   * vertex pair (top+bottom or right+left). Maximum 2 pairs per axis.
+   */
+  private boolean handleAddVertexTouch(MotionEvent event, float x, float y) {
+    if (event.getAction() != MotionEvent.ACTION_DOWN) return true;
+
+    int w = getWidth();
+    int h = getHeight();
+    if (w <= 0 || h <= 0) return true;
+
+    float density = getResources().getDisplayMetrics().density;
+    float touchRadius = EDGE_TOUCH_RADIUS_DP * density;
+    final float DEAD = 0.15f; // parametric dead-zone at segment ends
+
+    // Check each outer edge: 0=TL→TR (top), 1=TR→BR (right), 2=BR→BL (bottom), 3=BL→TL (left)
+    for (int edge = 0; edge < 4; edge++) {
+      int j = (edge + 1) % 4;
+      float ax = corners[edge].x, ay = corners[edge].y;
+      float bx = corners[j].x, by = corners[j].y;
+
+      CropEdgeGeometry.Projection proj = CropEdgeGeometry.projectOntoSegment(x, y, ax, ay, bx, by);
+      if (proj.perpDist > touchRadius) continue;
+      if (proj.t < DEAD || proj.t > (1f - DEAD)) continue;
+
+      // Determine which axis this edge represents
+      // Edges 0 (top) and 2 (bottom) → insert in topInserted / bottomInserted pair
+      // Edges 1 (right) and 3 (left) → insert in rightInserted / leftInserted pair
+      boolean isTopBottom = (edge == 0 || edge == 2);
+
+      java.util.List<float[]> primaryList = isTopBottom ? topInserted : rightInserted;
+      java.util.List<float[]> mirrorList = isTopBottom ? bottomInserted : leftInserted;
+
+      if (primaryList.size() >= 2) {
+        // Show Toast-like feedback (best-effort)
+        try {
+          android.widget.Toast.makeText(
+                  getContext(),
+                  "Maximum 2 vertex pairs reached",
+                  android.widget.Toast.LENGTH_SHORT)
+              .show();
+        } catch (Throwable ignore) {
+          // best-effort
+        }
+        return true;
+      }
+
+      float t = proj.t;
+
+      // Compute relative coords for the primary point (on the hit edge)
+      // and the mirror point on the opposite edge (edge+2)%4.
+      float[] primaryRel;
+      float[] mirrorRel;
+
+      if (isTopBottom) {
+        // Both edge 0 (top: TL→TR) and edge 2 (bottom: BR→BL) generate a synchronized
+        // pair: one point on the top edge and one on the bottom edge at the same
+        // proportional position. For edge 2 the parametric direction is reversed.
+        float tlRx = relativeCorners[0][0], tlRy = relativeCorners[0][1];
+        float trRx = relativeCorners[1][0], trRy = relativeCorners[1][1];
+        float brRx = relativeCorners[2][0], brRy = relativeCorners[2][1];
+        float blRx = relativeCorners[3][0], blRy = relativeCorners[3][1];
+
+        float topT = (edge == 0) ? t : (1f - t);
+
+        // primaryRel → topInserted, mirrorRel → bottomInserted
+        primaryRel = new float[] {
+            tlRx + topT * (trRx - tlRx),
+            tlRy + topT * (trRy - tlRy)
+        };
+        mirrorRel = new float[] {
+            blRx + topT * (brRx - blRx),
+            blRy + topT * (brRy - blRy)
+        };
+      } else {
+        // Both edge 1 (right: TR→BR) and edge 3 (left: BL→TL) generate a pair at the
+        // same proportional position along the right/left edges.
+        float trRx = relativeCorners[1][0], trRy = relativeCorners[1][1];
+        float brRx = relativeCorners[2][0], brRy = relativeCorners[2][1];
+        float blRx = relativeCorners[3][0], blRy = relativeCorners[3][1];
+        float tlRx = relativeCorners[0][0], tlRy = relativeCorners[0][1];
+
+        float rightT = (edge == 1) ? t : (1f - t);
+
+        // primaryRel → rightInserted, mirrorRel → leftInserted
+        primaryRel = new float[] {
+            trRx + rightT * (brRx - trRx),
+            trRy + rightT * (brRy - trRy)
+        };
+        mirrorRel = new float[] {
+            tlRx + rightT * (blRx - tlRx),
+            tlRy + rightT * (blRy - tlRy)
+        };
+      }
+
+      // Insert at sorted position (by x-coord for top/bottom, by y-coord for right/left)
+      int insertIdx = 0;
+      if (isTopBottom) {
+        while (insertIdx < primaryList.size()
+            && primaryList.get(insertIdx)[0] < primaryRel[0]) {
+          insertIdx++;
+        }
+      } else {
+        while (insertIdx < primaryList.size()
+            && primaryList.get(insertIdx)[1] < primaryRel[1]) {
+          insertIdx++;
+        }
+      }
+      primaryList.add(insertIdx, primaryRel);
+      mirrorList.add(insertIdx, mirrorRel);
+
+      firePolygonChanged();
+      invalidate();
+      return true;
+    }
+    return true;
+  }
+
+  /**
+   * REMOVE_VERTEX mode: on ACTION_DOWN, find the inner edge closest to the touch and remove that
+   * vertex pair.
+   */
+  private boolean handleRemoveVertexTouch(MotionEvent event, float x, float y) {
+    if (event.getAction() != MotionEvent.ACTION_DOWN) return true;
+
+    int w = getWidth();
+    int h = getHeight();
+    if (w <= 0 || h <= 0) return true;
+
+    float density = getResources().getDisplayMetrics().density;
+    float touchRadius = EDGE_TOUCH_RADIUS_DP * density;
+
+    // Check inner vertical edges (topInserted[i] → bottomInserted[i])
+    for (int i = 0; i < topInserted.size(); i++) {
+      PointF topAbs = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], w, h);
+      PointF botAbs = relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], w, h);
+      CropEdgeGeometry.Projection proj =
+          CropEdgeGeometry.projectOntoSegment(x, y, topAbs.x, topAbs.y, botAbs.x, botAbs.y);
+      if (proj.perpDist <= touchRadius) {
+        topInserted.remove(i);
+        bottomInserted.remove(i);
+        // Rebuild columnSplitIndices: remove i and shift down indices > i
+        java.util.Set<Integer> newCsi = new java.util.HashSet<>();
+        for (int idx : columnSplitIndices) {
+          if (idx < i) newCsi.add(idx);
+          else if (idx > i) newCsi.add(idx - 1);
+          // idx == i is dropped
+        }
+        columnSplitIndices.clear();
+        columnSplitIndices.addAll(newCsi);
+        firePolygonChanged();
+        invalidate();
+        return true;
+      }
+    }
+
+    // Check inner horizontal edges (rightInserted[j] → leftInserted[j])
+    for (int j = 0; j < rightInserted.size(); j++) {
+      PointF rgtAbs = relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], w, h);
+      PointF lftAbs = relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], w, h);
+      CropEdgeGeometry.Projection proj =
+          CropEdgeGeometry.projectOntoSegment(x, y, rgtAbs.x, rgtAbs.y, lftAbs.x, lftAbs.y);
+      if (proj.perpDist <= touchRadius) {
+        rightInserted.remove(j);
+        leftInserted.remove(j);
+        firePolygonChanged();
+        invalidate();
+        return true;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * SCALE_EDGES mode: ACTION_DOWN finds the hit edge midpoint; ACTION_MOVE scales the edge;
+   * ACTION_UP clears state.
+   */
+  private boolean handleScaleEdgesTouch(MotionEvent event, float x, float y) {
+    int w = getWidth();
+    int h = getHeight();
+    if (w <= 0 || h <= 0) return true;
+
+    float density = getResources().getDisplayMetrics().density;
+    float hitRadius = EDGE_HANDLE_RADIUS + 15f * density;
+
+    switch (event.getAction()) {
+      case MotionEvent.ACTION_DOWN: {
+        activeScaleEdgeId = -1;
+        float bestDist = Float.MAX_VALUE;
+
+        // Check outer edges
+        for (int i = 0; i < 4; i++) {
+          int j = (i + 1) % 4;
+          float mx = (corners[i].x + corners[j].x) * 0.5f;
+          float my = (corners[i].y + corners[j].y) * 0.5f;
+          float dist = (float) Math.hypot(x - mx, y - my);
+          if (dist <= hitRadius && dist < bestDist) {
+            bestDist = dist;
+            activeScaleEdgeId = i;
+            scaleEdgeAx = corners[i].x;
+            scaleEdgeAy = corners[i].y;
+            scaleEdgeBx = corners[j].x;
+            scaleEdgeBy = corners[j].y;
+            scaleEdgeMidX = mx;
+            scaleEdgeMidY = my;
+            // Edge direction and normal
+            float ex = scaleEdgeBx - scaleEdgeAx;
+            float ey = scaleEdgeBy - scaleEdgeAy;
+            float len = (float) Math.hypot(ex, ey);
+            if (len > 1e-3f) {
+              scaleEdgeDirX = ex / len;
+              scaleEdgeDirY = ey / len;
+            } else {
+              scaleEdgeDirX = 1f;
+              scaleEdgeDirY = 0f;
+            }
+            scaleEdgeNormX = -scaleEdgeDirY;
+            scaleEdgeNormY = scaleEdgeDirX;
+          }
+        }
+
+        // Check inner vertical edges (100+i)
+        for (int i = 0; i < topInserted.size(); i++) {
+          PointF topAbs = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], w, h);
+          PointF botAbs =
+              relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], w, h);
+          float mx = (topAbs.x + botAbs.x) * 0.5f;
+          float my = (topAbs.y + botAbs.y) * 0.5f;
+          float dist = (float) Math.hypot(x - mx, y - my);
+          if (dist <= hitRadius && dist < bestDist) {
+            bestDist = dist;
+            activeScaleEdgeId = 100 + i;
+            scaleEdgeAx = topAbs.x;
+            scaleEdgeAy = topAbs.y;
+            scaleEdgeBx = botAbs.x;
+            scaleEdgeBy = botAbs.y;
+            scaleEdgeMidX = mx;
+            scaleEdgeMidY = my;
+            float ex = scaleEdgeBx - scaleEdgeAx;
+            float ey = scaleEdgeBy - scaleEdgeAy;
+            float len = (float) Math.hypot(ex, ey);
+            if (len > 1e-3f) {
+              scaleEdgeDirX = ex / len;
+              scaleEdgeDirY = ey / len;
+            } else {
+              scaleEdgeDirX = 0f;
+              scaleEdgeDirY = 1f;
+            }
+            scaleEdgeNormX = -scaleEdgeDirY;
+            scaleEdgeNormY = scaleEdgeDirX;
+          }
+        }
+
+        // Check inner horizontal edges (200+j)
+        for (int j = 0; j < rightInserted.size(); j++) {
+          PointF rgtAbs =
+              relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], w, h);
+          PointF lftAbs =
+              relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], w, h);
+          float mx = (rgtAbs.x + lftAbs.x) * 0.5f;
+          float my = (rgtAbs.y + lftAbs.y) * 0.5f;
+          float dist = (float) Math.hypot(x - mx, y - my);
+          if (dist <= hitRadius && dist < bestDist) {
+            bestDist = dist;
+            activeScaleEdgeId = 200 + j;
+            scaleEdgeAx = rgtAbs.x;
+            scaleEdgeAy = rgtAbs.y;
+            scaleEdgeBx = lftAbs.x;
+            scaleEdgeBy = lftAbs.y;
+            scaleEdgeMidX = mx;
+            scaleEdgeMidY = my;
+            float ex = scaleEdgeBx - scaleEdgeAx;
+            float ey = scaleEdgeBy - scaleEdgeAy;
+            float len = (float) Math.hypot(ex, ey);
+            if (len > 1e-3f) {
+              scaleEdgeDirX = ex / len;
+              scaleEdgeDirY = ey / len;
+            } else {
+              scaleEdgeDirX = 1f;
+              scaleEdgeDirY = 0f;
+            }
+            scaleEdgeNormX = -scaleEdgeDirY;
+            scaleEdgeNormY = scaleEdgeDirX;
+          }
+        }
+
+        invalidate();
+        return true;
+      }
+
+      case MotionEvent.ACTION_MOVE: {
+        if (activeScaleEdgeId < 0) return true;
+
+        float dx = x - scaleEdgeMidX;
+        float dy = y - scaleEdgeMidY;
+        float dAlong = dx * scaleEdgeDirX + dy * scaleEdgeDirY;
+
+        if (activeScaleEdgeId < 4) {
+          // Outer edge: scale the two endpoints symmetrically away from midpoint.
+          // Move each endpoint further/closer from the frozen midpoint by dAlong/2.
+          int edgeIdx = activeScaleEdgeId;
+          int j = (edgeIdx + 1) % 4;
+          float halfLen = (float) Math.hypot(
+              scaleEdgeBx - scaleEdgeAx, scaleEdgeBy - scaleEdgeAy) * 0.5f + dAlong * 0.5f;
+          if (halfLen > 5f) {
+            float newAx2 = scaleEdgeMidX - halfLen * scaleEdgeDirX;
+            float newAy2 = scaleEdgeMidY - halfLen * scaleEdgeDirY;
+            float newBx2 = scaleEdgeMidX + halfLen * scaleEdgeDirX;
+            float newBy2 = scaleEdgeMidY + halfLen * scaleEdgeDirY;
+            // Validate before applying
+            float[] testXs = new float[4];
+            float[] testYs = new float[4];
+            for (int k = 0; k < 4; k++) {
+              testXs[k] = corners[k].x;
+              testYs[k] = corners[k].y;
+            }
+            testXs[edgeIdx] = newAx2;
+            testYs[edgeIdx] = newAy2;
+            testXs[j] = newBx2;
+            testYs[j] = newBy2;
+            if (CropEdgeGeometry.isQuadValid(testXs, testYs)) {
+              updateCorner(edgeIdx, newAx2, newAy2);
+              updateCorner(j, newBx2, newBy2);
+            }
+          }
+        } else if (activeScaleEdgeId >= 100 && activeScaleEdgeId < 200) {
+          // Inner vertical edge
+          int i = activeScaleEdgeId - 100;
+          if (i < topInserted.size()) {
+            float origLen = (float) Math.hypot(
+                scaleEdgeBx - scaleEdgeAx, scaleEdgeBy - scaleEdgeAy);
+            float newHalfLen = origLen * 0.5f + dAlong * 0.5f;
+            if (newHalfLen > 2f) {
+              float newTopX = scaleEdgeMidX - newHalfLen * scaleEdgeDirX;
+              float newTopY = scaleEdgeMidY - newHalfLen * scaleEdgeDirY;
+              float newBotX = scaleEdgeMidX + newHalfLen * scaleEdgeDirX;
+              float newBotY = scaleEdgeMidY + newHalfLen * scaleEdgeDirY;
+              topInserted.get(i)[0] = newTopX / (float) w;
+              topInserted.get(i)[1] = newTopY / (float) h;
+              bottomInserted.get(i)[0] = newBotX / (float) w;
+              bottomInserted.get(i)[1] = newBotY / (float) h;
+            }
+          }
+        } else if (activeScaleEdgeId >= 200) {
+          // Inner horizontal edge
+          int j = activeScaleEdgeId - 200;
+          if (j < rightInserted.size()) {
+            float origLen = (float) Math.hypot(
+                scaleEdgeBx - scaleEdgeAx, scaleEdgeBy - scaleEdgeAy);
+            float newHalfLen = origLen * 0.5f + dAlong * 0.5f;
+            if (newHalfLen > 2f) {
+              float newRgtX = scaleEdgeMidX - newHalfLen * scaleEdgeDirX;
+              float newRgtY = scaleEdgeMidY - newHalfLen * scaleEdgeDirY;
+              float newLftX = scaleEdgeMidX + newHalfLen * scaleEdgeDirX;
+              float newLftY = scaleEdgeMidY + newHalfLen * scaleEdgeDirY;
+              rightInserted.get(j)[0] = newRgtX / (float) w;
+              rightInserted.get(j)[1] = newRgtY / (float) h;
+              leftInserted.get(j)[0] = newLftX / (float) w;
+              leftInserted.get(j)[1] = newLftY / (float) h;
+            }
+          }
+        }
+
+        invalidate();
+        return true;
+      }
+
+      case MotionEvent.ACTION_UP:
+      case MotionEvent.ACTION_CANCEL:
+        activeScaleEdgeId = -1;
+        invalidate();
+        return true;
+
+      default:
+        return true;
+    }
+  }
+
+  /**
+   * COLUMNAR_SPLIT mode: on ACTION_DOWN, toggle the column-split flag on the hit inner vertical
+   * edge.
+   */
+  private boolean handleColumnarSplitTouch(MotionEvent event, float x, float y) {
+    if (event.getAction() != MotionEvent.ACTION_DOWN) return true;
+
+    int w = getWidth();
+    int h = getHeight();
+    if (w <= 0 || h <= 0) return true;
+
+    float density = getResources().getDisplayMetrics().density;
+    float touchRadius = EDGE_TOUCH_RADIUS_DP * density;
+
+    for (int i = 0; i < topInserted.size(); i++) {
+      PointF topAbs = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], w, h);
+      PointF botAbs = relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], w, h);
+      CropEdgeGeometry.Projection proj =
+          CropEdgeGeometry.projectOntoSegment(x, y, topAbs.x, topAbs.y, botAbs.x, botAbs.y);
+      if (proj.perpDist <= touchRadius) {
+        if (columnSplitIndices.contains(i)) {
+          columnSplitIndices.remove(i);
+        } else {
+          columnSplitIndices.add(i);
+        }
+        invalidate();
+        return true;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Draw inner grid lines between inserted vertex pairs. Vertical lines go from topInserted to
+   * bottomInserted; horizontal lines go from rightInserted to leftInserted. Column-split edges are
+   * painted blue; others are gray dashed.
+   */
+  private void drawInnerGridLines(Canvas canvas) {
+    int w = getWidth();
+    int h = getHeight();
+    if (w <= 0 || h <= 0) return;
+    if (innerGridPaint == null || columnSplitPaint == null) {
+      initInnerGridPaints();
+    }
+
+    // Inner vertical edges
+    for (int i = 0; i < topInserted.size(); i++) {
+      if (i >= bottomInserted.size()) break;
+      PointF topAbs = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], w, h);
+      PointF botAbs = relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], w, h);
+      Paint p = columnSplitIndices.contains(i) ? columnSplitPaint : innerGridPaint;
+      canvas.drawLine(topAbs.x, topAbs.y, botAbs.x, botAbs.y, p);
+    }
+
+    // Inner horizontal edges (always gray)
+    for (int j = 0; j < rightInserted.size(); j++) {
+      if (j >= leftInserted.size()) break;
+      PointF rgtAbs = relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], w, h);
+      PointF lftAbs = relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], w, h);
+      canvas.drawLine(rgtAbs.x, rgtAbs.y, lftAbs.x, lftAbs.y, innerGridPaint);
+    }
+  }
+
+  /**
+   * Returns the neighbor corner index for edge-length locking.
+   *
+   * <ul>
+   *   <li>LOCK_HORIZONTAL: TL(0)↔TR(1), TR(1)↔TL(0), BR(2)↔BL(3), BL(3)↔BR(2)
+   *   <li>LOCK_VERTICAL: TL(0)↔BL(3), TR(1)↔BR(2), BR(2)↔TR(1), BL(3)↔TL(0)
+   * </ul>
+   */
+  private static int getLockedEdgeNeighbor(int cornerIndex, EdgeLengthLockMode mode) {
+    if (mode == EdgeLengthLockMode.LOCK_HORIZONTAL) {
+      switch (cornerIndex) {
+        case 0: return 1; // TL → TR
+        case 1: return 0; // TR → TL
+        case 2: return 3; // BR → BL
+        case 3: return 2; // BL → BR
+        default: return -1;
+      }
+    } else if (mode == EdgeLengthLockMode.LOCK_VERTICAL) {
+      switch (cornerIndex) {
+        case 0: return 3; // TL → BL
+        case 1: return 2; // TR → BR
+        case 2: return 1; // BR → TR
+        case 3: return 0; // BL → TL
+        default: return -1;
+      }
+    }
+    return -1;
+  }
+
+  // =====================================================================
+  // End Phase 1
+  // =====================================================================
 }

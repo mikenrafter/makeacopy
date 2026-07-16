@@ -36,6 +36,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import dagger.hilt.android.AndroidEntryPoint;
 import de.schliweb.makeacopy.R;
 import de.schliweb.makeacopy.databinding.FragmentOcrBinding;
+import de.schliweb.makeacopy.ui.crop.CropPolygonState;
 import de.schliweb.makeacopy.ui.crop.CropViewModel;
 import de.schliweb.makeacopy.utils.image.ImageLoader;
 import de.schliweb.makeacopy.utils.image.OpenCVUtils;
@@ -1330,6 +1331,7 @@ public class OCRFragment extends Fragment {
     Bitmap imageBitmap = cropViewModel.getImageBitmap().getValue();
     Boolean croppedFlagAtStart = cropViewModel.isImageCropped().getValue();
     Integer userRotAtStart = cropViewModel.getUserRotationDegrees().getValue();
+    CropPolygonState polygonStateAtStart = cropViewModel.getPolygonState().getValue();
     // captureRotationDegrees value intentionally read to trigger LiveData observation
     Log.d(
         TAG,
@@ -1495,6 +1497,59 @@ public class OCRFragment extends Fragment {
                     // Best-effort; failure is non-critical
                   }
                   final boolean layoutAnalysisEnabled = useLayoutAnalysis;
+
+                  // --- Columnar split: manual OCR column boundaries override auto-detection ---
+                  if (polygonStateAtStart != null
+                      && !polygonStateAtStart.columnSplitIndices.isEmpty()) {
+                    long colT0 = System.nanoTime();
+                    OCRHelper.OcrResultWords combinedResult =
+                        runColumnarSplitOcr(src, polygonStateAtStart, localHelper);
+                    if (combinedResult != null) {
+                      long colDurMs = (System.nanoTime() - colT0) / 1_000_000L;
+                      Log.d(
+                          TAG,
+                          LP
+                              + "Columnar split OCR complete: cols="
+                              + (polygonStateAtStart.topInserted.size() + 1)
+                              + ", textLen="
+                              + (combinedResult.text != null ? combinedResult.text.length() : 0)
+                              + ", meanConf="
+                              + combinedResult.meanConfidence
+                              + ", ms="
+                              + colDurMs);
+                      final OCRHelper.OcrResultWords finalColResult = combinedResult;
+                      final long finalColDurMs = colDurMs;
+                      // Synthesize a trivial identity transform (no preprocessing scale applied)
+                      final OCRViewModel.OcrTransform colTx =
+                          new OCRViewModel.OcrTransform(
+                              src.getWidth(),
+                              src.getHeight(),
+                              src.getWidth(),
+                              src.getHeight(),
+                              1f,
+                              1f,
+                              0,
+                              0);
+                      runOnUiThreadSafe(
+                          () -> {
+                            ocrViewModel.setTransform(colTx);
+                            String colText =
+                                finalColResult.text != null ? finalColResult.text : "";
+                            List<RecognizedWord> colWords =
+                                finalColResult.words != null
+                                    ? finalColResult.words
+                                    : new ArrayList<>();
+                            ocrViewModel.finishSuccess(
+                                colText, colWords, finalColDurMs, finalColResult.meanConfidence, colTx);
+                          });
+                      return;
+                    }
+                    Log.w(
+                        TAG,
+                        LP
+                            + "Columnar split OCR returned null — falling through to normal path");
+                  }
+                  // --- end columnar split ---
 
                   // When disabled, restrict to a single attempt at the current orientation
                   // (extra=0)
@@ -2013,6 +2068,80 @@ public class OCRFragment extends Fragment {
     super.onDestroy();
     // Fragment is going away for good: now it's safe to shut down the executor
     ocrExecutor.shutdown();
+  }
+
+  /**
+   * Slices {@code src} into columns according to {@link CropPolygonState#columnWidths} (or evenly
+   * if columnWidths is null), runs OCR on each column independently, and concatenates the results
+   * left-to-right. Returns null if slicing produces fewer than 2 columns.
+   */
+  @androidx.annotation.Nullable
+  private OCRHelper.OcrResultWords runColumnarSplitOcr(
+      Bitmap src, CropPolygonState poly, OCRHelper helper) {
+    // Compute number of columns: one more than the number of inserted split vertices
+    int numCols = poly.topInserted.size() + 1;
+    if (numCols < 2) return null;
+
+    // Compute split X positions (exclusive end of each column except the last)
+    int[] splitXs = new int[numCols - 1];
+    float[] widths = poly.columnWidths;
+    if (widths != null && widths.length == numCols) {
+      // Use warped column widths from the piecewise warp engine
+      float cumX = 0;
+      for (int i = 0; i < numCols - 1; i++) {
+        cumX += widths[i];
+        splitXs[i] = Math.round(cumX);
+      }
+    } else {
+      // Fallback: even split across bitmap width
+      int colW = src.getWidth() / numCols;
+      for (int i = 0; i < numCols - 1; i++) {
+        splitXs[i] = colW * (i + 1);
+      }
+    }
+
+    // Slice and OCR each column left-to-right
+    StringBuilder combined = new StringBuilder();
+    int totalConf = 0;
+    int confCount = 0;
+    List<RecognizedWord> allWords = new ArrayList<>();
+    int prevX = 0;
+    for (int col = 0; col < numCols; col++) {
+      int nextX = (col < splitXs.length) ? splitXs[col] : src.getWidth();
+      int colWidth = nextX - prevX;
+      if (colWidth <= 0) {
+        prevX = nextX;
+        continue;
+      }
+
+      Bitmap colBitmap;
+      try {
+        colBitmap =
+            android.graphics.Bitmap.createBitmap(
+                src, prevX, 0, Math.min(colWidth, src.getWidth() - prevX), src.getHeight());
+      } catch (Throwable t) {
+        Log.w(TAG, "runColumnarSplitOcr: slice failed col=" + col + ": " + t.getMessage());
+        prevX = nextX;
+        continue;
+      }
+
+      OCRHelper.OcrResultWords colResult = helper.runOcrWithRetry(colBitmap);
+      if (colResult != null) {
+        if (combined.length() > 0) combined.append("\n");
+        combined.append(colResult.text != null ? colResult.text : "");
+        if (colResult.meanConfidence != null) {
+          totalConf += colResult.meanConfidence;
+          confCount++;
+        }
+        if (colResult.words != null) allWords.addAll(colResult.words);
+      }
+      prevX = nextX;
+    }
+
+    if (combined.length() == 0) return null;
+    Integer meanConf = confCount > 0 ? totalConf / confCount : null;
+    return new OCRHelper.OcrResultWords(
+        combined.toString(), meanConf, allWords.isEmpty() ? null : allWords);
   }
 
   /**

@@ -22,15 +22,18 @@
         platformToolsVersion = "35.0.2";
 
         # AGP 8.12 uses build-tools 35.0.0 for aapt2; platform 36 for compilation.
+        # Platform 35 is included for the emulator system image (android-35 is stable).
         buildToolsVersions = [ "35.0.0" ];
-        platformVersions   = [ "36" ];
+        platformVersions   = [ "36" "35" ];
 
         includeNDK    = true;
         ndkVersion    = "28.0.13004108";
         includeCmake  = false;
 
         includeEmulator     = true;
-        includeSystemImages = false;
+        includeSystemImages = true;
+        systemImageTypes    = [ "default" ];
+        abiVersions         = [ "x86_64" ];
 
         extraLicenses = [
           "android-sdk-license"

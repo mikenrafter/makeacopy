@@ -1042,6 +1042,17 @@ public class ExportFragment extends Fragment {
           }
         });
 
+    if (binding.buttonProfiles != null) {
+      binding.buttonProfiles.setOnClickListener(
+          v -> {
+            try {
+              Navigation.findNavController(requireView()).navigate(R.id.navigation_profiles);
+            } catch (IllegalArgumentException | IllegalStateException ex) {
+              Log.w(TAG, "Navigation to profiles failed", ex);
+            }
+          });
+    }
+
     createDocumentLauncher =
         registerForActivityResult(
             new CreateDocumentWithInitialUri("application/pdf"),

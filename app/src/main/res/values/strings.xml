@@ -555,4 +555,26 @@
     <string name="resume_document_message">You have an unfinished document with %1$d page(s). Do you want to resume it?</string>
     <string name="resume_document_resume">Resume</string>
     <string name="resume_document_start_new">Start new</string>
+
+    <!-- ── Setting Profiles (Feature 1) ───────────────────────────────────── -->
+    <string name="profiles_title" tools:ignore="MissingTranslation">Settings Profiles</string>
+    <string name="profiles_empty" tools:ignore="MissingTranslation">No profiles yet. Tap + to save the current settings as a profile.</string>
+    <string name="profile_new" tools:ignore="MissingTranslation">New Profile</string>
+    <string name="profile_create" tools:ignore="MissingTranslation">Create</string>
+    <string name="profile_name_hint" tools:ignore="MissingTranslation">Profile name</string>
+    <string name="profile_name_required" tools:ignore="MissingTranslation">Please enter a name</string>
+    <string name="profile_active" tools:ignore="MissingTranslation">Active</string>
+    <string name="profile_last_modified" tools:ignore="MissingTranslation">Last modified: %1$s</string>
+    <string name="profile_rename" tools:ignore="MissingTranslation">Rename</string>
+    <string name="profile_rename_confirm" tools:ignore="MissingTranslation">Rename</string>
+    <string name="profile_duplicate" tools:ignore="MissingTranslation">Duplicate</string>
+    <string name="profile_duplicate_confirm" tools:ignore="MissingTranslation">Duplicate</string>
+    <string name="profile_delete" tools:ignore="MissingTranslation">Delete Profile</string>
+    <string name="profile_delete_confirm" tools:ignore="MissingTranslation">Delete profile \"%1$s\"? This cannot be undone.</string>
+    <string name="profile_delete_action" tools:ignore="MissingTranslation">Delete</string>
+    <string name="profile_export_this" tools:ignore="MissingTranslation">Export this profile…</string>
+    <string name="profile_import" tools:ignore="MissingTranslation">Import</string>
+    <string name="profile_exported" tools:ignore="MissingTranslation">Profile exported</string>
+    <string name="profile_export_failed" tools:ignore="MissingTranslation">Export failed</string>
+    <string name="profile_import_failed" tools:ignore="MissingTranslation">Import failed — invalid file</string>
 </resources>

@@ -61,4 +61,11 @@
         android:name="de.schliweb.makeacopy.ui.library.ScanDetailsFragment"
         android:label="Scan Details"
         tools:layout="@layout/fragment_scan_details" />
+
+    <!-- Settings Profiles destination -->
+    <fragment
+        android:id="@+id/navigation_profiles"
+        android:name="de.schliweb.makeacopy.ui.profiles.ProfilesFragment"
+        android:label="@string/profiles_title"
+        tools:layout="@layout/fragment_profiles" />
 </navigation>

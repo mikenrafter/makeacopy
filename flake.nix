@@ -29,7 +29,7 @@
         ndkVersion    = "28.0.13004108";
         includeCmake  = false;
 
-        includeEmulator     = false;
+        includeEmulator     = true;
         includeSystemImages = false;
 
         extraLicenses = [
@@ -103,8 +103,10 @@
             echo "  ANDROID_SDK_ROOT = $ANDROID_SDK_ROOT"
             echo "  JAVA_HOME        = $JAVA_HOME"
             echo ""
-            echo "Build:   ./gradlew assemblePaddleDebug"
-            echo "Compile: ./gradlew compilePaddleDebugJavaWithJavac"
+            echo "Build:              ./gradlew assemblePaddleDebug"
+            echo "Compile check:      ./gradlew compilePaddleDebugJavaWithJavac"
+            echo "Install (device):   make install"
+            echo "Install (emulator): make install-emulator"
             echo ""
           fi
         '';

@@ -36,3 +36,4 @@ local.properties
 __pycache__/
 *.pyc
 
+.niri-workspace.yaml

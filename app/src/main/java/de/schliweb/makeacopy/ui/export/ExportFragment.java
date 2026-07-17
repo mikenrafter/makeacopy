@@ -35,6 +35,7 @@ import de.schliweb.makeacopy.databinding.FragmentExportBinding;
 import de.schliweb.makeacopy.ui.camera.CameraViewModel;
 import de.schliweb.makeacopy.ui.crop.CropViewModel;
 import de.schliweb.makeacopy.ui.ocr.OCRViewModel;
+import de.schliweb.makeacopy.ui.profiles.ProfilePickerBottomSheetFragment;
 import de.schliweb.makeacopy.utils.export.*;
 import de.schliweb.makeacopy.utils.export.jpeg.JpegExportOptions;
 import de.schliweb.makeacopy.utils.export.jpeg.JpegExporter;
@@ -1044,13 +1045,8 @@ public class ExportFragment extends Fragment {
 
     if (binding.buttonProfiles != null) {
       binding.buttonProfiles.setOnClickListener(
-          v -> {
-            try {
-              Navigation.findNavController(requireView()).navigate(R.id.navigation_profiles);
-            } catch (IllegalArgumentException | IllegalStateException ex) {
-              Log.w(TAG, "Navigation to profiles failed", ex);
-            }
-          });
+          v -> ProfilePickerBottomSheetFragment.newInstance()
+              .show(getParentFragmentManager(), "profile_picker"));
     }
 
     createDocumentLauncher =

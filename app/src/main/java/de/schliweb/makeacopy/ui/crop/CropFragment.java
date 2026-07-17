@@ -318,8 +318,14 @@ public class CropFragment extends Fragment {
         });
 
     // Rotation buttons (now available pre-crop)
-    binding.buttonRotateLeft.setOnClickListener(v -> cropViewModel.rotateLeft());
-    binding.buttonRotateRight.setOnClickListener(v -> cropViewModel.rotateRight());
+    binding.buttonRotateLeft.setOnClickListener(v -> {
+      cropViewModel.rotateLeft();
+      showToolbarToast(getString(R.string.toast_rotated_left));
+    });
+    binding.buttonRotateRight.setOnClickListener(v -> {
+      cropViewModel.rotateRight();
+      showToolbarToast(getString(R.string.toast_rotated_right));
+    });
 
     // Aspect-Ratio selector (stage B; see docs/aspect_ratio_concept_v3.8.0.md)
     setupAspectButton();
@@ -791,10 +797,11 @@ public class CropFragment extends Fragment {
     }
 
     // 2) If we are using a higher-resolution source than displayed, scale corners accordingly
+    float sx = 1f, sy = 1f;
     org.opencv.core.Point[] cornersForSource;
     if (fullResSource != displayedBitmap) {
-      float sx = fullResSource.getWidth() / (float) displayedBitmap.getWidth();
-      float sy = fullResSource.getHeight() / (float) displayedBitmap.getHeight();
+      sx = fullResSource.getWidth() / (float) displayedBitmap.getWidth();
+      sy = fullResSource.getHeight() / (float) displayedBitmap.getHeight();
       cornersForSource = new org.opencv.core.Point[4];
       for (int i = 0; i < 4; i++) {
         cornersForSource[i] =
@@ -813,21 +820,51 @@ public class CropFragment extends Fragment {
       cornersForSource = imgCornersDisplay;
     }
 
+    // 3) Build full polygon state (with inserted vertices) in full-res image pixel coords.
+    // When the user has added vertices the piecewise warp path is used; otherwise it falls
+    // through to the standard 4-corner warpPerspective below.
+    CropPolygonState rawPoly = null;
+    try {
+      rawPoly = binding.trapezoidSelection.getPolygonState();
+    } catch (Throwable t) {
+      android.util.Log.w(TAG, LP + "performCrop: getPolygonState failed: " + t.getMessage());
+    }
+    boolean usePolygonWarp = rawPoly != null && !rawPoly.isSimpleQuad();
+    CropPolygonState polyForSource = null;
+    if (usePolygonWarp) {
+      try {
+        polyForSource = buildFullResPolygonState(rawPoly, cornersForSource, displayedBitmap, sx, sy);
+      } catch (Throwable t) {
+        android.util.Log.w(TAG, LP + "performCrop: buildFullResPolygonState failed: " + t.getMessage());
+        usePolygonWarp = false;
+      }
+    }
+
     long t0 = android.os.SystemClock.uptimeMillis();
     Bitmap croppedBitmap;
     {
       CropAspectRatio sel = CropPrefsHelper.getLastAspect(requireContext());
+      Double ratio = (sel == CropAspectRatio.ORIGINAL) ? null : CropPrefsHelper.resolveActiveRatio(requireContext());
+      OpenCVUtils.WarpMode warpMode;
       if (sel == CropAspectRatio.ORIGINAL) {
+        warpMode = OpenCVUtils.WarpMode.LEGACY_HEURISTIC;
+      } else if (ratio == null) {
+        warpMode = OpenCVUtils.WarpMode.AUTO_PROJECTIVE;
+      } else {
+        warpMode = OpenCVUtils.WarpMode.FIXED_RATIO;
+      }
+
+      if (usePolygonWarp && polyForSource != null) {
+        android.util.Log.d(TAG, LP + "performCrop: polygon warp, aspect=" + sel + " mode=" + warpMode);
+        croppedBitmap = OpenCVUtils.applyPerspectiveCorrectionWithPolygon(
+            fullResSource, polyForSource, warpMode, ratio);
+      } else if (sel == CropAspectRatio.ORIGINAL) {
         android.util.Log.d(TAG, LP + "performCrop: aspect=ORIGINAL → legacy heuristic");
         croppedBitmap =
             OpenCVUtils.applyPerspectiveCorrectionLegacyHeuristic(fullResSource, cornersForSource);
       } else {
-        Double ratio = CropPrefsHelper.resolveActiveRatio(requireContext());
         if (ratio == null) {
           android.util.Log.d(TAG, LP + "performCrop: aspect=" + sel + " → AUTO_PROJECTIVE");
-          croppedBitmap =
-              OpenCVUtils.applyPerspectiveCorrection(
-                  fullResSource, cornersForSource, OpenCVUtils.WarpMode.AUTO_PROJECTIVE, null);
         } else {
           android.util.Log.d(
               TAG,
@@ -836,10 +873,9 @@ public class CropFragment extends Fragment {
                   + sel
                   + " → FIXED_RATIO short/long="
                   + String.format(java.util.Locale.US, "%.4f", ratio));
-          croppedBitmap =
-              OpenCVUtils.applyPerspectiveCorrection(
-                  fullResSource, cornersForSource, OpenCVUtils.WarpMode.FIXED_RATIO, ratio);
         }
+        croppedBitmap =
+            OpenCVUtils.applyPerspectiveCorrection(fullResSource, cornersForSource, warpMode, ratio);
       }
     }
     long dt = android.os.SystemClock.uptimeMillis() - t0;
@@ -941,8 +977,7 @@ public class CropFragment extends Fragment {
     binding.imageToCrop.setVisibility(View.VISIBLE);
     binding.trapezoidSelection.setVisibility(View.VISIBLE);
     binding.cropButtonContainer.setVisibility(View.VISIBLE);
-    binding.rotationButtonBar.setVisibility(View.VISIBLE);
-    binding.cropAspectButton.setVisibility(View.VISIBLE);
+    binding.toolbarStrip.setVisibility(View.VISIBLE);
 
     // Ensure the trapezoid overlay always renders above the bottom button container while remaining
     // non-clickable
@@ -963,7 +998,7 @@ public class CropFragment extends Fragment {
     binding.getRoot().post(this::updateTrapezoidHintInset);
     binding.textCrop.setText(
         R.string.adjust_the_trapezoid_corners_to_select_the_area_to_crop_then_tap_the_crop_button);
-    updateModeLabel(CropInteractionMode.STANDARD);
+    updateModeLabel(binding.trapezoidSelection.getInteractionMode());
   }
 
   private void navigateAfterCrop() {
@@ -1162,13 +1197,8 @@ public class CropFragment extends Fragment {
           CropPrefsHelper.setAngleSnapMode(requireContext(), next);
           binding.trapezoidSelection.setAngleSnapMode(next);
           applySnapToggleVisuals(next);
-          String msg = next.name();
-          try {
-            android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_SHORT)
-                .show();
-          } catch (Throwable ignore) {
-            // Best-effort user-visible message
-          }
+          String msg = snapModeToast(next);
+          showToolbarToast(msg);
           try {
             de.schliweb.makeacopy.utils.ui.A11yUtils.announce(v, msg);
           } catch (Throwable ignore) {
@@ -1220,6 +1250,7 @@ public class CropFragment extends Fragment {
           CropPrefsHelper.setEdgeLengthLockMode(requireContext(), next);
           binding.trapezoidSelection.setEdgeLengthLockMode(next);
           applyEdgeLockVisuals(next);
+          showToolbarToast(edgeLockModeToast(next));
         });
   }
 
@@ -1246,6 +1277,7 @@ public class CropFragment extends Fragment {
           CropInteractionMode next = (cur == mode) ? CropInteractionMode.STANDARD : mode;
           binding.trapezoidSelection.setInteractionMode(next);
           updateInteractionModeButtons();
+          showToolbarToast(interactionModeToast(next, mode));
         });
   }
 
@@ -1267,7 +1299,9 @@ public class CropFragment extends Fragment {
     int attrId = active ? androidx.appcompat.R.attr.colorPrimary : androidx.appcompat.R.attr.colorControlNormal;
     int color;
     if (btn.getContext().getTheme().resolveAttribute(attrId, tv, true)) {
-      color = tv.data;
+      color = tv.resourceId != 0
+          ? androidx.core.content.ContextCompat.getColor(btn.getContext(), tv.resourceId)
+          : tv.data;
     } else {
       color = active ? android.graphics.Color.BLUE : android.graphics.Color.GRAY;
     }
@@ -1287,6 +1321,47 @@ public class CropFragment extends Fragment {
       default:             strRes = R.string.crop_mode_standard;       break;
     }
     binding.cropModeLabel.setText(strRes);
+  }
+
+  private void showToolbarToast(String msg) {
+    try {
+      android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_SHORT).show();
+    } catch (Throwable ignore) {}
+  }
+
+  private String snapModeToast(AngleSnapMode mode) {
+    switch (mode) {
+      case RIGHT_ANGLE:    return getString(R.string.toast_snap_right_angle);
+      case PARALLELOGRAM:  return getString(R.string.toast_snap_parallelogram);
+      default:             return getString(R.string.toast_snap_free);
+    }
+  }
+
+  private String edgeLockModeToast(EdgeLengthLockMode mode) {
+    switch (mode) {
+      case LOCK_HORIZONTAL: return getString(R.string.toast_edge_lock_horizontal);
+      case LOCK_VERTICAL:   return getString(R.string.toast_edge_lock_vertical);
+      default:              return getString(R.string.toast_edge_lock_none);
+    }
+  }
+
+  private String interactionModeToast(CropInteractionMode next, CropInteractionMode tappedMode) {
+    if (next == CropInteractionMode.STANDARD) {
+      switch (tappedMode) {
+        case ADD_VERTEX:     return getString(R.string.toast_mode_add_vertex_off);
+        case REMOVE_VERTEX:  return getString(R.string.toast_mode_remove_vertex_off);
+        case SCALE_EDGES:    return getString(R.string.toast_mode_scale_edges_off);
+        case COLUMNAR_SPLIT: return getString(R.string.toast_mode_columnar_split_off);
+        default:             return "";
+      }
+    }
+    switch (next) {
+      case ADD_VERTEX:     return getString(R.string.toast_mode_add_vertex_on);
+      case REMOVE_VERTEX:  return getString(R.string.toast_mode_remove_vertex_on);
+      case SCALE_EDGES:    return getString(R.string.toast_mode_scale_edges_on);
+      case COLUMNAR_SPLIT: return getString(R.string.toast_mode_columnar_split_on);
+      default:             return "";
+    }
   }
 
   private void showAspectChooserDialog() {
@@ -1452,6 +1527,58 @@ public class CropFragment extends Fragment {
     }
   }
 
+  /**
+   * Converts a raw polygon state (view-relative 0..1 coords) into a new {@link CropPolygonState}
+   * whose coordinates are in full-resolution image pixel space, matching the contract expected by
+   * {@link OpenCVUtils#applyPerspectiveCorrectionWithPolygon}.
+   */
+  @androidx.annotation.NonNull
+  private CropPolygonState buildFullResPolygonState(
+      @androidx.annotation.NonNull CropPolygonState rawPoly,
+      @androidx.annotation.NonNull org.opencv.core.Point[] cornersForSource,
+      @androidx.annotation.NonNull android.graphics.Bitmap displayedBitmap,
+      float sx,
+      float sy) {
+    CropPolygonState poly = new CropPolygonState();
+    poly.relativeCorners = new float[4][2];
+    for (int i = 0; i < 4; i++) {
+      poly.relativeCorners[i][0] = (float) cornersForSource[i].x;
+      poly.relativeCorners[i][1] = (float) cornersForSource[i].y;
+    }
+    int tvW = binding.trapezoidSelection.getWidth();
+    int tvH = binding.trapezoidSelection.getHeight();
+    poly.topInserted    = convertInsertedList(rawPoly.topInserted,    tvW, tvH, displayedBitmap, sx, sy);
+    poly.bottomInserted = convertInsertedList(rawPoly.bottomInserted,  tvW, tvH, displayedBitmap, sx, sy);
+    poly.rightInserted  = convertInsertedList(rawPoly.rightInserted,   tvW, tvH, displayedBitmap, sx, sy);
+    poly.leftInserted   = convertInsertedList(rawPoly.leftInserted,    tvW, tvH, displayedBitmap, sx, sy);
+    poly.columnSplitIndices.addAll(rawPoly.columnSplitIndices);
+    return poly;
+  }
+
+  /** Converts a list of view-relative [relX, relY] pairs to full-res image pixel float[] arrays. */
+  @androidx.annotation.NonNull
+  private java.util.List<float[]> convertInsertedList(
+      @androidx.annotation.NonNull java.util.List<float[]> raw,
+      int tvW,
+      int tvH,
+      @androidx.annotation.NonNull android.graphics.Bitmap displayedBitmap,
+      float sx,
+      float sy) {
+    if (raw.isEmpty()) return new java.util.ArrayList<>();
+    org.opencv.core.Point[] viewPts = new org.opencv.core.Point[raw.size()];
+    for (int i = 0; i < raw.size(); i++) {
+      viewPts[i] = new org.opencv.core.Point(raw.get(i)[0] * tvW, raw.get(i)[1] * tvH);
+    }
+    org.opencv.core.Point[] imgPts =
+        de.schliweb.makeacopy.utils.image.CoordinateTransformUtils.transformViewToImageCoordinates(
+            viewPts, displayedBitmap, tvW, tvH);
+    java.util.List<float[]> result = new java.util.ArrayList<>(imgPts.length);
+    for (org.opencv.core.Point p : imgPts) {
+      result.add(new float[]{(float) (p.x * sx), (float) (p.y * sy)});
+    }
+    return result;
+  }
+
   private void setRotationButtonsEnabled(boolean enabled) {
     if (binding == null) return;
     binding.buttonRotateLeft.setEnabled(enabled);
@@ -1463,7 +1590,7 @@ public class CropFragment extends Fragment {
   private void updateTrapezoidHintInset() {
     if (binding == null) return;
     int inset = 0;
-    View bar = binding.rotationButtonBar;
+    View bar = binding.toolbarStrip;
     if (bar.getVisibility() == View.VISIBLE) {
       int h = bar.getHeight();
       int margins = 0;

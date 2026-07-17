@@ -108,4 +108,26 @@ public class SettingsSnapshot {
    * {@link de.schliweb.makeacopy.utils.ocr.PaddleOcrPrefs}.
    */
   public boolean paddleOcrEnabled;
+
+  // ── export_options SharedPreferences (camera options) ────────────────────
+  /** Key: {@code skip_cropping} */
+  public boolean skipCropping;
+
+  /** Key: {@code skip_edge_detection} */
+  public boolean skipEdgeDetection;
+
+  /** Key: {@code analysis_enabled} */
+  public boolean analysisEnabled;
+
+  /** Key: {@code accessibility_mode} */
+  public boolean accessibilityMode;
+
+  /** Key: {@code exposure_compensation_enabled} */
+  public boolean exposureCompensationEnabled;
+
+  /** Key: {@code manual_focus_enabled} */
+  public boolean manualFocusEnabled;
+
+  /** Key: {@code focus_quality_indicator_enabled} */
+  public boolean focusQualityIndicatorEnabled;
 }

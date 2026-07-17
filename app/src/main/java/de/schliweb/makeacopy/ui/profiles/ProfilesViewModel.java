@@ -222,6 +222,35 @@ public class ProfilesViewModel extends BaseViewModel {
   }
 
   /**
+   * Silently saves the current SharedPreferences state into whichever profile is currently marked
+   * {@code isActive = true} in the database. Intended to be called from lifecycle hooks (e.g.
+   * {@code onStop}) so that in-session changes are persisted even if the user never switches
+   * profiles. Does NOT post to {@link #profilesLiveData} — this is a background-only operation.
+   *
+   * <p>If no active profile exists, this is a no-op.
+   */
+  public void saveCurrentToActiveProfile(@NonNull Context ctx) {
+    executor.execute(
+        () -> {
+          try {
+            List<SettingsProfileEntity> all = repository.getAll();
+            for (SettingsProfileEntity e : all) {
+              if (e.isActive) {
+                e.settingsJson =
+                    SettingsSnapshotHelper.toJson(SettingsSnapshotHelper.captureFromPrefs(ctx));
+                e.updatedAt = System.currentTimeMillis();
+                repository.update(e);
+                Log.d(TAG, "saveCurrentToActiveProfile: saved prefs into profile '" + e.name + "'");
+                break;
+              }
+            }
+          } catch (Throwable t) {
+            Log.e(TAG, "saveCurrentToActiveProfile failed", t);
+          }
+        });
+  }
+
+  /**
    * Prepares the JSON for a single profile and posts it to {@link #getExportJson()}. The fragment
    * observes this LiveData and triggers the SAF file-creation dialog.
    */

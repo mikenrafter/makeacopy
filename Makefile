@@ -1,11 +1,62 @@
-.PHONY: build install install/emulator install-emulator emulator logs crash clear-logs
+.PHONY: build install install/emulator install-emulator emulator logs crash clear-logs \
+        ensure-opencv ensure-ort ensure-externals
+
+# ── External prerequisites ──────────────────────────────────────────────────
+# Sentinels: these files must exist for a fully-functional APK.
+# If absent, the corresponding build script is run automatically.
+
+OPENCV_SENTINEL := app/src/main/jniLibs/arm64-v8a/libopencv_java4.so
+ORT_SENTINEL    := $(firstword $(wildcard app/libs/onnxruntime-android-*.aar))
+
+ensure-opencv:
+	@if [ ! -f "$(OPENCV_SENTINEL)" ]; then \
+		echo "--- OpenCV native libs not found. Building from source (this takes a while)..."; \
+		git submodule update --init external/opencv && \
+		$(RUN) bash scripts/build_opencv_android.sh && \
+		bash scripts/prepare_opencv.sh && \
+		echo "--- OpenCV ready."; \
+	fi
+
+ensure-ort:
+	@if [ -z "$(ORT_SENTINEL)" ]; then \
+		echo "--- ONNX Runtime AAR not found. Building from source (this takes a while)..."; \
+		git submodule update --init external/onnxruntime && \
+		$(RUN) bash scripts/build_minimal_onnxruntime.sh && \
+		echo "--- ONNX Runtime ready."; \
+	fi
+
+ensure-externals: ensure-opencv ensure-ort
+
+# ── Build targets ───────────────────────────────────────────────────────────
+
+# Preserve the caller's graphical session when entering nix develop.
+SESSION_ENV = \
+  DISPLAY="$$DISPLAY" \
+  WAYLAND_DISPLAY="$$WAYLAND_DISPLAY" \
+  XDG_RUNTIME_DIR="$$XDG_RUNTIME_DIR" \
+  XDG_SESSION_TYPE="$$XDG_SESSION_TYPE" \
+  XDG_CURRENT_DESKTOP="$$XDG_CURRENT_DESKTOP" \
+  QT_QPA_PLATFORM="$$QT_QPA_PLATFORM"
+
+# Route build targets through the FHS env so NDK/aapt2 binaries resolve
+# their glibc paths correctly on NixOS.  Three cases:
+#   1. Already in FHS (IN_MAKEACOPY_FHS set)   → run directly
+#   2. In nix develop but not FHS              → wrap with makeacopy-fhs
+#   3. Outside nix develop entirely            → enter nix develop, then FHS
+ifeq ($(IN_MAKEACOPY_FHS),1)
+  RUN =
+else ifeq ($(IN_NIX_SHELL),)
+  RUN = $(SESSION_ENV) nix develop --command makeacopy-fhs
+else
+  RUN = makeacopy-fhs
+endif
 
 # Build the paddle-flavor debug APK
-build:
+build: ensure-externals
 	$(RUN) ./gradlew assemblePaddleDebug
 
 # Install on a connected device
-install:
+install: ensure-externals
 	$(RUN) ./gradlew assemblePaddleDebug
 	adb install -r app/build/outputs/apk/paddle/debug/app-paddle-debug.apk
 
@@ -27,35 +78,15 @@ install:
 #   MAKEACOPY_BOOT_SETTLE_SECONDS              default: 10
 #   MAKEACOPY_EMULATOR_START_TIMEOUT_SECONDS   default: 300
 
-# Preserve the caller's graphical session when entering nix develop.
-SESSION_ENV = \
-  DISPLAY="$$DISPLAY" \
-  WAYLAND_DISPLAY="$$WAYLAND_DISPLAY" \
-  XDG_RUNTIME_DIR="$$XDG_RUNTIME_DIR" \
-  XDG_SESSION_TYPE="$$XDG_SESSION_TYPE" \
-  XDG_CURRENT_DESKTOP="$$XDG_CURRENT_DESKTOP" \
-  QT_QPA_PLATFORM="$$QT_QPA_PLATFORM"
-
-# Route emulator targets through the FHS env so NDK/aapt2 binaries resolve
-# their glibc paths correctly on NixOS.  Three cases:
-#   1. Already in FHS (IN_MAKEACOPY_FHS set)   → run directly
-#   2. In nix develop but not FHS              → wrap with makeacopy-fhs
-#   3. Outside nix develop entirely            → enter nix develop, then FHS
-ifeq ($(IN_MAKEACOPY_FHS),1)
-  RUN =
-else ifeq ($(IN_NIX_SHELL),)
-  RUN = $(SESSION_ENV) nix develop --command makeacopy-fhs
-else
-  RUN = makeacopy-fhs
-endif
-
-install/emulator install-emulator:
+install/emulator install-emulator: ensure-externals
 	@chmod +x scripts/emulator-install.sh
 	$(RUN) bash scripts/emulator-install.sh
 
 emulator:
 	@chmod +x scripts/emulator-install.sh
 	$(RUN) bash scripts/emulator-install.sh --no-install
+
+# ── Logging & diagnostics ───────────────────────────────────────────────────
 
 # Stream logcat filtered to MakeACopy tags. Ctrl-C to stop.
 logs:

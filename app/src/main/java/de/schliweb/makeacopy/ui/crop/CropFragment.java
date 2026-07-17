@@ -901,11 +901,40 @@ public class CropFragment extends Fragment {
       }
     }
 
+    // Use the piecewise polygon warp when inserted vertices are present. The simple quad path
+    // below remains the fast path for ordinary four-corner crops.
+    CropPolygonState rawPoly = null;
+    try {
+      rawPoly = binding.trapezoidSelection.getPolygonState();
+    } catch (Throwable t) {
+      android.util.Log.w(TAG, LP + "performCrop: getPolygonState failed: " + t.getMessage());
+    }
+    boolean usePolygonWarp = rawPoly != null && !rawPoly.isSimpleQuad();
+    CropPolygonState polyForSource = null;
+    if (usePolygonWarp) {
+      try {
+        polyForSource = buildFullResPolygonState(rawPoly, cornersForSource, displayedBitmap, sx, sy);
+      } catch (Throwable t) {
+        android.util.Log.w(TAG, LP + "performCrop: buildFullResPolygonState failed: " + t.getMessage());
+        usePolygonWarp = false;
+      }
+    }
+
     long t0 = android.os.SystemClock.uptimeMillis();
     Bitmap croppedBitmap;
     {
       CropAspectRatio sel = CropPrefsHelper.getLastAspect(requireContext());
-      if (sel == CropAspectRatio.ORIGINAL) {
+      Double ratio = sel == CropAspectRatio.ORIGINAL
+          ? null
+          : CropPrefsHelper.resolveActiveRatio(requireContext());
+      OpenCVUtils.WarpMode warpMode = ratio == null
+          ? OpenCVUtils.WarpMode.AUTO_PROJECTIVE
+          : OpenCVUtils.WarpMode.FIXED_RATIO;
+      if (usePolygonWarp && polyForSource != null) {
+        croppedBitmap =
+            OpenCVUtils.applyPerspectiveCorrectionWithPolygon(
+                fullResSource, polyForSource, warpMode, ratio);
+      } else if (sel == CropAspectRatio.ORIGINAL) {
         if (dewarpModel != null) {
           // Issue #91: the legacy heuristic has no WarpMode counterpart; use AUTO_PROJECTIVE
           // for dewarping so the curved selection is honored under aspect=ORIGINAL as well.
@@ -920,7 +949,6 @@ public class CropFragment extends Fragment {
                   fullResSource, cornersForSource);
         }
       } else {
-        Double ratio = CropPrefsHelper.resolveActiveRatio(requireContext());
         if (ratio == null) {
           android.util.Log.d(
               TAG,
@@ -934,7 +962,7 @@ public class CropFragment extends Fragment {
                   ? OpenCVUtils.applyDewarp(
                       fullResSource, dewarpModel, OpenCVUtils.WarpMode.AUTO_PROJECTIVE, null)
                   : OpenCVUtils.applyPerspectiveCorrection(
-                      fullResSource, cornersForSource, OpenCVUtils.WarpMode.AUTO_PROJECTIVE, null);
+                      fullResSource, cornersForSource, warpMode, null);
         } else {
           android.util.Log.d(
               TAG,
@@ -949,7 +977,7 @@ public class CropFragment extends Fragment {
                   ? OpenCVUtils.applyDewarp(
                       fullResSource, dewarpModel, OpenCVUtils.WarpMode.FIXED_RATIO, ratio)
                   : OpenCVUtils.applyPerspectiveCorrection(
-                      fullResSource, cornersForSource, OpenCVUtils.WarpMode.FIXED_RATIO, ratio);
+                      fullResSource, cornersForSource, warpMode, ratio);
         }
       }
     }
@@ -1312,6 +1340,53 @@ public class CropFragment extends Fragment {
               }
             })
         .start();
+  }
+
+  /** Converts the polygon's view-relative inserted vertices into full-resolution image pixels. */
+  @androidx.annotation.NonNull
+  private CropPolygonState buildFullResPolygonState(
+      @androidx.annotation.NonNull CropPolygonState rawPoly,
+      @androidx.annotation.NonNull org.opencv.core.Point[] cornersForSource,
+      @androidx.annotation.NonNull android.graphics.Bitmap displayedBitmap,
+      float sx,
+      float sy) {
+    CropPolygonState poly = new CropPolygonState();
+    poly.relativeCorners = new float[4][2];
+    for (int i = 0; i < 4; i++) {
+      poly.relativeCorners[i][0] = (float) cornersForSource[i].x;
+      poly.relativeCorners[i][1] = (float) cornersForSource[i].y;
+    }
+    int tvW = binding.trapezoidSelection.getWidth();
+    int tvH = binding.trapezoidSelection.getHeight();
+    poly.topInserted = convertInsertedList(rawPoly.topInserted, tvW, tvH, displayedBitmap, sx, sy);
+    poly.bottomInserted = convertInsertedList(rawPoly.bottomInserted, tvW, tvH, displayedBitmap, sx, sy);
+    poly.rightInserted = convertInsertedList(rawPoly.rightInserted, tvW, tvH, displayedBitmap, sx, sy);
+    poly.leftInserted = convertInsertedList(rawPoly.leftInserted, tvW, tvH, displayedBitmap, sx, sy);
+    poly.columnSplitIndices.addAll(rawPoly.columnSplitIndices);
+    return poly;
+  }
+
+  @androidx.annotation.NonNull
+  private java.util.List<float[]> convertInsertedList(
+      @androidx.annotation.NonNull java.util.List<float[]> raw,
+      int tvW,
+      int tvH,
+      @androidx.annotation.NonNull android.graphics.Bitmap displayedBitmap,
+      float sx,
+      float sy) {
+    java.util.List<float[]> result = new java.util.ArrayList<>(raw.size());
+    if (raw.isEmpty()) return result;
+    org.opencv.core.Point[] viewPts = new org.opencv.core.Point[raw.size()];
+    for (int i = 0; i < raw.size(); i++) {
+      viewPts[i] = new org.opencv.core.Point(raw.get(i)[0] * tvW, raw.get(i)[1] * tvH);
+    }
+    org.opencv.core.Point[] imagePts =
+        CoordinateTransformUtils.transformViewToImageCoordinates(
+            viewPts, displayedBitmap, tvW, tvH);
+    for (org.opencv.core.Point p : imagePts) {
+      result.add(new float[] {(float) (p.x * sx), (float) (p.y * sy)});
+    }
+    return result;
   }
 
   /**

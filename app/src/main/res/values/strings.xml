@@ -564,6 +564,24 @@
     <string name="crop_mode_remove_vertex" tools:ignore="MissingTranslation">−VERT</string>
     <string name="crop_mode_scale_edges" tools:ignore="MissingTranslation">MOVE</string>
     <string name="crop_mode_columnar_split" tools:ignore="MissingTranslation">SPLIT</string>
+
+    <!-- Toolbar click feedback toasts -->
+    <string name="toast_rotated_left" tools:ignore="MissingTranslation">Rotated 90° counter-clockwise</string>
+    <string name="toast_rotated_right" tools:ignore="MissingTranslation">Rotated 90° clockwise</string>
+    <string name="toast_snap_free" tools:ignore="MissingTranslation">Snap: Free</string>
+    <string name="toast_snap_right_angle" tools:ignore="MissingTranslation">Snap: Right angle</string>
+    <string name="toast_snap_parallelogram" tools:ignore="MissingTranslation">Snap: Parallelogram</string>
+    <string name="toast_edge_lock_none" tools:ignore="MissingTranslation">Edge lock: None</string>
+    <string name="toast_edge_lock_horizontal" tools:ignore="MissingTranslation">Edge lock: Horizontal</string>
+    <string name="toast_edge_lock_vertical" tools:ignore="MissingTranslation">Edge lock: Vertical</string>
+    <string name="toast_mode_add_vertex_on" tools:ignore="MissingTranslation">Tap an edge to add a vertex</string>
+    <string name="toast_mode_add_vertex_off" tools:ignore="MissingTranslation">Add vertex: off</string>
+    <string name="toast_mode_remove_vertex_on" tools:ignore="MissingTranslation">Tap an inner line to remove a vertex</string>
+    <string name="toast_mode_remove_vertex_off" tools:ignore="MissingTranslation">Remove vertex: off</string>
+    <string name="toast_mode_scale_edges_on" tools:ignore="MissingTranslation">Tap a midpoint to scale an edge</string>
+    <string name="toast_mode_scale_edges_off" tools:ignore="MissingTranslation">Scale edges: off</string>
+    <string name="toast_mode_columnar_split_on" tools:ignore="MissingTranslation">Tap a vertical line to mark a column split</string>
+    <string name="toast_mode_columnar_split_off" tools:ignore="MissingTranslation">Column split: off</string>
     <string name="search_scans">Search scans</string>
     <!-- Session 3: persistent document sessions / resume -->
     <string name="resume_document_title">Unfinished document found</string>

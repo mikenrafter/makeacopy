@@ -129,22 +129,134 @@
                 android:ellipsize="end" />
     </LinearLayout>
 
-    <!-- Rotation Icons (über dem Button-Container, nur nach Crop sichtbar).
-         Liegt in derselben Zeile wie die Aspect-Bar: Rotations-Icons zentriert
-         über die volle Breite, Spinner rechts darüber gelegt. -->
+    <!-- Unified toolbar strip: scrollable mode controls + fixed rotate + aspect buttons.
+         Single row above the crop button container; provides a consistent surface background
+         so icons always contrast regardless of the image content beneath. -->
     <LinearLayout
-            android:id="@+id/rotation_button_bar"
+            android:id="@+id/toolbar_strip"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="center"
-            android:padding="8dp"
+            android:gravity="center_vertical"
+            android:background="?attr/colorSurfaceContainer"
+            android:elevation="4dp"
             android:layout_marginBottom="8dp"
             android:visibility="gone"
             app:layout_constraintBottom_toTopOf="@id/crop_button_container"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent">
 
+        <!-- Scrollable mode controls (mode label + 6 mode/assist buttons) -->
+        <HorizontalScrollView
+                android:id="@+id/crop_controls_scroll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:scrollbars="none">
+
+            <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                <TextView
+                        android:id="@+id/crop_mode_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="4dp"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:maxLines="1"
+                        android:text="@string/crop_mode_standard"
+                        android:textColor="?attr/colorPrimary"/>
+
+                <!-- Angle-snap cycle (FREE → RIGHT_ANGLE → PARALLELOGRAM) -->
+                <ImageButton
+                        android:id="@+id/crop_snap_toggle_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_snap_toggle_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_right_angle"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_snap_toggle_cd"/>
+
+                <!-- Edge-length lock cycle (NONE → LOCK_HORIZONTAL → LOCK_VERTICAL) -->
+                <ImageButton
+                        android:id="@+id/crop_edge_lock_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_edge_lock_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_tune"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_edge_lock_cd"/>
+
+                <!-- Add-vertex mode toggle -->
+                <ImageButton
+                        android:id="@+id/crop_add_vertex_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_add_vertex_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_add"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_add_vertex_cd"/>
+
+                <!-- Remove-vertex mode toggle -->
+                <ImageButton
+                        android:id="@+id/crop_remove_vertex_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_remove_vertex_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_close"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_remove_vertex_cd"/>
+
+                <!-- Scale-edges mode toggle -->
+                <ImageButton
+                        android:id="@+id/crop_scale_edges_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_scale_edges_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_zoom_24"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_scale_edges_cd"/>
+
+                <!-- Columnar-split mode toggle -->
+                <ImageButton
+                        android:id="@+id/crop_columnar_split_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_columnar_split_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_document"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_columnar_split_cd"/>
+
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <!-- Divider between scrollable area and fixed right buttons -->
+        <View
+                android:layout_width="1dp"
+                android:layout_height="32dp"
+                android:background="?attr/colorOutlineVariant"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"/>
+
+        <!-- Rotation buttons: always visible, fixed at right of scroll area -->
         <ImageButton
                 android:id="@+id/button_rotate_left"
                 android:layout_width="48dp"
@@ -156,10 +268,6 @@
                 app:tint="?attr/colorControlNormal"
                 app:tooltipText="@string/rotate_left_cd"/>
 
-        <Space
-                android:layout_width="12dp"
-                android:layout_height="1dp"/>
-
         <ImageButton
                 android:id="@+id/button_rotate_right"
                 android:layout_width="48dp"
@@ -170,6 +278,19 @@
                 android:src="@drawable/ic_rotate_right"
                 app:tint="?attr/colorControlNormal"
                 app:tooltipText="@string/rotate_right_cd"/>
+
+        <!-- Aspect-ratio button: rightmost fixed button -->
+        <ImageButton
+                android:id="@+id/crop_aspect_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/crop_aspect_label"
+                android:padding="8dp"
+                android:src="@drawable/ic_aspect_ratio"
+                app:tint="?attr/colorControlNormal"
+                app:tooltipText="@string/crop_aspect_label"/>
+
     </LinearLayout>
 
     <!-- Aspect-Ratio-Button: koexistiert in derselben Zeile wie die Rotations-Icons,

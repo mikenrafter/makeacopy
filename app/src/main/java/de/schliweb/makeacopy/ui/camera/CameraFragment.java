@@ -27,6 +27,7 @@ import android.net.Uri;
 import android.os.*;
 import android.util.Log;
 import android.view.*;
+import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -4088,7 +4089,7 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     if (!isAdded() || profilesVm == null) return;
     List<SettingsProfileEntity> profiles = profilesVm.getProfiles().getValue();
     if (profiles == null || profiles.isEmpty()) {
-      UIUtils.showToast(requireContext(), R.string.camera_no_profiles, Toast.LENGTH_SHORT);
+      showNewProfileDialog();
       return;
     }
     String[] names = new String[profiles.size()];
@@ -4100,10 +4101,8 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     int[] selectedIdx = {activeIdx};
     new MaterialAlertDialogBuilder(requireContext())
         .setTitle(R.string.camera_profile_select_title)
-        .setSingleChoiceItems(
-            names,
-            activeIdx,
-            (dialog, which) -> selectedIdx[0] = which)
+        .setSingleChoiceItems(names, activeIdx, (dialog, which) -> selectedIdx[0] = which)
+        .setNeutralButton(R.string.profile_new, (dialog, which) -> showNewProfileDialog())
         .setNegativeButton(android.R.string.cancel, null)
         .setPositiveButton(
             android.R.string.ok,
@@ -4113,6 +4112,32 @@ public class CameraFragment extends Fragment implements SensorEventListener {
               UIUtils.showToast(
                   requireContext(),
                   getString(R.string.camera_profile_activated, selected.name),
+                  Toast.LENGTH_SHORT);
+            })
+        .show();
+  }
+
+  private void showNewProfileDialog() {
+    if (!isAdded()) return;
+    EditText input = new EditText(requireContext());
+    input.setHint(R.string.profile_name_hint);
+    input.setSingleLine(true);
+    new MaterialAlertDialogBuilder(requireContext())
+        .setTitle(R.string.profile_new)
+        .setView(input)
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(
+            R.string.profile_create,
+            (d, w) -> {
+              String name = input.getText().toString().trim();
+              if (name.isEmpty()) {
+                UIUtils.showToast(requireContext(), R.string.profile_name_required, Toast.LENGTH_SHORT);
+                return;
+              }
+              profilesVm.createProfile(requireContext(), name);
+              UIUtils.showToast(
+                  requireContext(),
+                  getString(R.string.camera_profile_activated, name),
                   Toast.LENGTH_SHORT);
             })
         .show();

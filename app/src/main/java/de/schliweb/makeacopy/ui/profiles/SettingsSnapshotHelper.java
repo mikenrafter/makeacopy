@@ -55,6 +55,13 @@ public final class SettingsSnapshotHelper {
     s.inboxFilenameTemplate = export.getString("inbox_filename_template", "date_scan");
     s.inboxAutoNewScan = export.getBoolean("inbox_auto_new_scan", false);
     s.paddleOcrEnabled = export.getBoolean(PaddleOcrPrefs.KEY, false);
+    s.skipCropping = export.getBoolean("skip_cropping", false);
+    s.skipEdgeDetection = export.getBoolean("skip_edge_detection", false);
+    s.analysisEnabled = export.getBoolean("analysis_enabled", false);
+    s.accessibilityMode = export.getBoolean("accessibility_mode", false);
+    s.exposureCompensationEnabled = export.getBoolean("exposure_compensation_enabled", false);
+    s.manualFocusEnabled = export.getBoolean("manual_focus_enabled", false);
+    s.focusQualityIndicatorEnabled = export.getBoolean("focus_quality_indicator_enabled", false);
 
     // ── crop_options ────────────────────────────────────────────────────────
     SharedPreferences crop =
@@ -91,6 +98,13 @@ public final class SettingsSnapshotHelper {
     putStringOrRemove(export, "inbox_filename_template", s.inboxFilenameTemplate);
     export.putBoolean("inbox_auto_new_scan", s.inboxAutoNewScan);
     export.putBoolean(PaddleOcrPrefs.KEY, s.paddleOcrEnabled);
+    export.putBoolean("skip_cropping", s.skipCropping);
+    export.putBoolean("skip_edge_detection", s.skipEdgeDetection);
+    export.putBoolean("analysis_enabled", s.analysisEnabled);
+    export.putBoolean("accessibility_mode", s.accessibilityMode);
+    export.putBoolean("exposure_compensation_enabled", s.exposureCompensationEnabled);
+    export.putBoolean("manual_focus_enabled", s.manualFocusEnabled);
+    export.putBoolean("focus_quality_indicator_enabled", s.focusQualityIndicatorEnabled);
     export.apply();
 
     // ── crop_options ────────────────────────────────────────────────────────

@@ -610,4 +610,11 @@
     <string name="profile_exported" tools:ignore="MissingTranslation">Profile exported</string>
     <string name="profile_export_failed" tools:ignore="MissingTranslation">Export failed</string>
     <string name="profile_import_failed" tools:ignore="MissingTranslation">Import failed — invalid file</string>
+
+    <!-- Camera screen: profile selector toolbar -->
+    <string name="camera_profile_cd" tools:ignore="MissingTranslation">Select profile</string>
+    <string name="camera_profile_label_default" tools:ignore="MissingTranslation">Default</string>
+    <string name="camera_profile_activated" tools:ignore="MissingTranslation">Profile activated: %1$s</string>
+    <string name="camera_profile_select_title" tools:ignore="MissingTranslation">Select Profile</string>
+    <string name="camera_no_profiles" tools:ignore="MissingTranslation">No profiles saved yet</string>
 </resources>

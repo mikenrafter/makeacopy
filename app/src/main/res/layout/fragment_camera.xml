@@ -2,6 +2,7 @@
 <androidx.constraintlayout.widget.ConstraintLayout
         xmlns:android="http://schemas.android.com/apk/res/android"
         xmlns:app="http://schemas.android.com/apk/res-auto"
+        xmlns:tools="http://schemas.android.com/tools"
         android:id="@+id/camera_root"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
@@ -184,7 +185,7 @@
 
     </LinearLayout>
 
-    <!-- Actions row: settings icon above the button bar (analog zu OCRFragment) -->
+    <!-- Actions row: settings icon above the toolbar strip -->
     <LinearLayout
             android:id="@+id/camera_actions_row"
             android:layout_width="wrap_content"
@@ -195,7 +196,7 @@
             android:layout_marginBottom="8dp"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintBottom_toTopOf="@id/scan_button_container">
+            app:layout_constraintBottom_toTopOf="@id/camera_toolbar_strip">
 
         <ImageButton
                 android:id="@+id/button_camera_options"
@@ -228,6 +229,46 @@
                 android:minHeight="48dp"
                 app:tooltipText="@string/open_collections"
                 android:background="?attr/selectableItemBackgroundBorderless"/>
+
+    </LinearLayout>
+
+    <!-- Profile selector toolbar strip: always visible above the button bar. -->
+    <LinearLayout
+            android:id="@+id/camera_toolbar_strip"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="?attr/colorSurfaceContainer"
+            android:elevation="4dp"
+            android:layout_marginBottom="8dp"
+            app:layout_constraintBottom_toTopOf="@id/buttons_top_barrier"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
+
+        <ImageButton
+                android:id="@+id/button_profile"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/camera_profile_cd"
+                android:padding="8dp"
+                android:src="@drawable/ic_tune"
+                app:tint="?attr/colorControlNormal"
+                tools:ignore="ContentDescription"/>
+
+        <TextView
+                android:id="@+id/camera_profile_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="8dp"
+                android:textSize="13sp"
+                android:textColor="?attr/colorPrimary"
+                android:maxLines="1"
+                android:ellipsize="end"
+                tools:text="Default"/>
 
     </LinearLayout>
 

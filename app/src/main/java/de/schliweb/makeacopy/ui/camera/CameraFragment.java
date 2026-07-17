@@ -61,9 +61,11 @@ import de.schliweb.makeacopy.BuildConfig;
 import de.schliweb.makeacopy.R;
 import de.schliweb.makeacopy.databinding.FragmentCameraBinding;
 import de.schliweb.makeacopy.framing.*;
+import de.schliweb.makeacopy.data.library.SettingsProfileEntity;
 import de.schliweb.makeacopy.ui.crop.CropViewModel;
 import de.schliweb.makeacopy.ui.export.ExportPrefsHelper;
 import de.schliweb.makeacopy.ui.ocr.OCRViewModel;
+import de.schliweb.makeacopy.ui.profiles.ProfilesViewModel;
 import de.schliweb.makeacopy.utils.image.OpenCVUtils;
 import de.schliweb.makeacopy.utils.infra.FeatureFlags;
 import de.schliweb.makeacopy.utils.ui.A11yUtils;
@@ -73,6 +75,7 @@ import de.schliweb.makeacopy.utils.ui.UIUtils;
 import java.io.File;
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -177,6 +180,7 @@ public class CameraFragment extends Fragment implements SensorEventListener {
   private FragmentCameraBinding binding;
   private CameraViewModel cameraViewModel;
   private CropViewModel cropViewModel;
+  private ProfilesViewModel profilesVm;
   private ImageCapture imageCapture;
   private ProcessCameraProvider cameraProvider;
   private Camera camera;
@@ -369,6 +373,37 @@ public class CameraFragment extends Fragment implements SensorEventListener {
 
     binding = FragmentCameraBinding.inflate(inflater, container, false);
     View root = binding.getRoot();
+
+    // Profile selector toolbar
+    profilesVm = new ViewModelProvider(this).get(ProfilesViewModel.class);
+    profilesVm
+        .getProfiles()
+        .observe(
+            getViewLifecycleOwner(),
+            profiles -> {
+              if (binding == null) return;
+              String label = getString(R.string.camera_profile_label_default);
+              if (profiles != null) {
+                for (SettingsProfileEntity p : profiles) {
+                  if (p.isActive) {
+                    label = p.name;
+                    break;
+                  }
+                }
+              }
+              binding.cameraProfileLabel.setText(label);
+            });
+    profilesVm
+        .getError()
+        .observe(
+            getViewLifecycleOwner(),
+            err -> {
+              if (err != null && isAdded()) {
+                UIUtils.showToast(requireContext(), err, Toast.LENGTH_SHORT);
+              }
+            });
+    binding.buttonProfile.setOnClickListener(v -> showProfilePickerDialog());
+    profilesVm.loadProfiles();
 
     // Verbose environment log to help diagnose device-specific issues
     logEnvironment();
@@ -4046,6 +4081,41 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     } else {
       action.run();
     }
+  }
+
+  /** Shows a single-choice dialog for selecting the active settings profile. */
+  private void showProfilePickerDialog() {
+    if (!isAdded() || profilesVm == null) return;
+    List<SettingsProfileEntity> profiles = profilesVm.getProfiles().getValue();
+    if (profiles == null || profiles.isEmpty()) {
+      UIUtils.showToast(requireContext(), R.string.camera_no_profiles, Toast.LENGTH_SHORT);
+      return;
+    }
+    String[] names = new String[profiles.size()];
+    int activeIdx = 0;
+    for (int i = 0; i < profiles.size(); i++) {
+      names[i] = profiles.get(i).name;
+      if (profiles.get(i).isActive) activeIdx = i;
+    }
+    int[] selectedIdx = {activeIdx};
+    new MaterialAlertDialogBuilder(requireContext())
+        .setTitle(R.string.camera_profile_select_title)
+        .setSingleChoiceItems(
+            names,
+            activeIdx,
+            (dialog, which) -> selectedIdx[0] = which)
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(
+            android.R.string.ok,
+            (dialog, which) -> {
+              SettingsProfileEntity selected = profiles.get(selectedIdx[0]);
+              profilesVm.activateProfile(requireContext(), selected.id);
+              UIUtils.showToast(
+                  requireContext(),
+                  getString(R.string.camera_profile_activated, selected.name),
+                  Toast.LENGTH_SHORT);
+            })
+        .show();
   }
 
   /** Processes a bitmap from PDF and feeds it into the normal workflow (Crop → OCR → Export). */

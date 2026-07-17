@@ -29,6 +29,8 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.navigation.Navigation;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -123,6 +125,18 @@ public class ProfilesFragment extends Fragment {
     View importButton = root.findViewById(R.id.buttonImportProfile);
     if (importButton != null) {
       importButton.setOnClickListener(v -> importLauncher.launch(new String[]{"application/json", "*/*"}));
+    }
+
+    View bottomBar = root.findViewById(R.id.bottomBarProfiles);
+    if (bottomBar != null) {
+      int basePb = bottomBar.getPaddingBottom();
+      ViewCompat.setOnApplyWindowInsetsListener(
+          bottomBar,
+          (v, insets) -> {
+            int navBar = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+            v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), basePb + navBar);
+            return insets;
+          });
     }
 
     setHasOptionsMenu(true);

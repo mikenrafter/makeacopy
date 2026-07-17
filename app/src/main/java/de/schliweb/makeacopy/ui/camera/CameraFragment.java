@@ -66,6 +66,7 @@ import de.schliweb.makeacopy.data.library.SettingsProfileEntity;
 import de.schliweb.makeacopy.ui.crop.CropViewModel;
 import de.schliweb.makeacopy.ui.export.ExportPrefsHelper;
 import de.schliweb.makeacopy.ui.ocr.OCRViewModel;
+import de.schliweb.makeacopy.ui.profiles.ProfilePickerBottomSheetFragment;
 import de.schliweb.makeacopy.ui.profiles.ProfilesViewModel;
 import de.schliweb.makeacopy.utils.image.OpenCVUtils;
 import de.schliweb.makeacopy.utils.infra.FeatureFlags;
@@ -405,6 +406,31 @@ public class CameraFragment extends Fragment implements SensorEventListener {
             });
     binding.buttonProfile.setOnClickListener(v -> showProfilePickerDialog());
     profilesVm.loadProfiles();
+
+    getParentFragmentManager()
+        .setFragmentResultListener(
+            ProfilePickerBottomSheetFragment.RESULT_KEY_SELECTED,
+            getViewLifecycleOwner(),
+            (key, bundle) -> {
+              String profileId =
+                  bundle.getString(ProfilePickerBottomSheetFragment.RESULT_PROFILE_ID);
+              String profileName =
+                  bundle.getString(ProfilePickerBottomSheetFragment.RESULT_PROFILE_NAME);
+              if (profileId != null && profilesVm != null) {
+                profilesVm.activateProfile(requireContext(), profileId);
+                UIUtils.showToast(
+                    requireContext(),
+                    getString(
+                        R.string.camera_profile_activated,
+                        profileName != null ? profileName : ""),
+                    Toast.LENGTH_SHORT);
+              }
+            });
+    getParentFragmentManager()
+        .setFragmentResultListener(
+            ProfilePickerBottomSheetFragment.RESULT_KEY_NEW,
+            getViewLifecycleOwner(),
+            (key, bundle) -> showNewProfileDialog());
 
     // Verbose environment log to help diagnose device-specific issues
     logEnvironment();
@@ -4092,7 +4118,6 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     }
   }
 
-  /** Shows a single-choice dialog for selecting the active settings profile. */
   private void showProfilePickerDialog() {
     if (!isAdded() || profilesVm == null) return;
     List<SettingsProfileEntity> profiles = profilesVm.getProfiles().getValue();
@@ -4100,29 +4125,8 @@ public class CameraFragment extends Fragment implements SensorEventListener {
       showNewProfileDialog();
       return;
     }
-    String[] names = new String[profiles.size()];
-    int activeIdx = 0;
-    for (int i = 0; i < profiles.size(); i++) {
-      names[i] = profiles.get(i).name;
-      if (profiles.get(i).isActive) activeIdx = i;
-    }
-    int[] selectedIdx = {activeIdx};
-    new MaterialAlertDialogBuilder(requireContext())
-        .setTitle(R.string.camera_profile_select_title)
-        .setSingleChoiceItems(names, activeIdx, (dialog, which) -> selectedIdx[0] = which)
-        .setNeutralButton(R.string.profile_new, (dialog, which) -> showNewProfileDialog())
-        .setNegativeButton(android.R.string.cancel, null)
-        .setPositiveButton(
-            android.R.string.ok,
-            (dialog, which) -> {
-              SettingsProfileEntity selected = profiles.get(selectedIdx[0]);
-              profilesVm.activateProfile(requireContext(), selected.id);
-              UIUtils.showToast(
-                  requireContext(),
-                  getString(R.string.camera_profile_activated, selected.name),
-                  Toast.LENGTH_SHORT);
-            })
-        .show();
+    ProfilePickerBottomSheetFragment.newInstance(profiles)
+        .show(getParentFragmentManager(), "profile_picker");
   }
 
   private void showNewProfileDialog() {

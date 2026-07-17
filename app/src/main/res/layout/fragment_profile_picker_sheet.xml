@@ -17,6 +17,17 @@
         android:text="@string/camera_profile_select_title"
         android:textAppearance="?attr/textAppearanceTitleMedium" />
 
+    <TextView
+        android:id="@+id/pickerEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="24dp"
+        android:text="@string/profiles_empty"
+        android:textAppearance="?attr/textAppearanceBodyMedium"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:visibility="gone" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/pickerProfilesList"
         android:layout_width="match_parent"
@@ -39,16 +50,34 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="4dp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/buttonPickerNewProfile"
-            style="?attr/borderlessButtonStyle"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="start|center_vertical"
-            android:paddingHorizontal="12dp"
-            android:text="@string/profile_new"
-            app:icon="@android:drawable/ic_input_add"
-            app:iconGravity="start" />
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/buttonPickerNewProfile"
+                style="?attr/borderlessButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="start|center_vertical"
+                android:paddingHorizontal="12dp"
+                android:text="@string/profile_new"
+                app:icon="@android:drawable/ic_input_add"
+                app:iconGravity="start" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/buttonPickerImport"
+                style="?attr/borderlessButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="start|center_vertical"
+                android:paddingHorizontal="12dp"
+                android:text="@string/profile_import" />
+
+        </LinearLayout>
 
     </LinearLayout>
 

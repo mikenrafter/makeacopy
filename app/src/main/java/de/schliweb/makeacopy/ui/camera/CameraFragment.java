@@ -27,7 +27,6 @@ import android.net.Uri;
 import android.os.*;
 import android.util.Log;
 import android.view.*;
-import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -376,8 +375,8 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     binding = FragmentCameraBinding.inflate(inflater, container, false);
     View root = binding.getRoot();
 
-    // Profile selector toolbar
-    profilesVm = new ViewModelProvider(this).get(ProfilesViewModel.class);
+    // Profile selector toolbar — activity-scoped so the sheet shares the same instance.
+    profilesVm = new ViewModelProvider(requireActivity()).get(ProfilesViewModel.class);
     profilesVm
         .getProfiles()
         .observe(
@@ -395,42 +394,8 @@ public class CameraFragment extends Fragment implements SensorEventListener {
               }
               binding.cameraProfileLabel.setText(label);
             });
-    profilesVm
-        .getError()
-        .observe(
-            getViewLifecycleOwner(),
-            err -> {
-              if (err != null && isAdded()) {
-                UIUtils.showToast(requireContext(), err, Toast.LENGTH_SHORT);
-              }
-            });
     binding.buttonProfile.setOnClickListener(v -> showProfilePickerDialog());
     profilesVm.loadProfiles();
-
-    getParentFragmentManager()
-        .setFragmentResultListener(
-            ProfilePickerBottomSheetFragment.RESULT_KEY_SELECTED,
-            getViewLifecycleOwner(),
-            (key, bundle) -> {
-              String profileId =
-                  bundle.getString(ProfilePickerBottomSheetFragment.RESULT_PROFILE_ID);
-              String profileName =
-                  bundle.getString(ProfilePickerBottomSheetFragment.RESULT_PROFILE_NAME);
-              if (profileId != null && profilesVm != null) {
-                profilesVm.activateProfile(requireContext(), profileId);
-                UIUtils.showToast(
-                    requireContext(),
-                    getString(
-                        R.string.camera_profile_activated,
-                        profileName != null ? profileName : ""),
-                    Toast.LENGTH_SHORT);
-              }
-            });
-    getParentFragmentManager()
-        .setFragmentResultListener(
-            ProfilePickerBottomSheetFragment.RESULT_KEY_NEW,
-            getViewLifecycleOwner(),
-            (key, bundle) -> showNewProfileDialog());
 
     // Verbose environment log to help diagnose device-specific issues
     logEnvironment();
@@ -4272,40 +4237,9 @@ public class CameraFragment extends Fragment implements SensorEventListener {
   }
 
   private void showProfilePickerDialog() {
-    if (!isAdded() || profilesVm == null) return;
-    List<SettingsProfileEntity> profiles = profilesVm.getProfiles().getValue();
-    if (profiles == null || profiles.isEmpty()) {
-      showNewProfileDialog();
-      return;
-    }
-    ProfilePickerBottomSheetFragment.newInstance(profiles)
-        .show(getParentFragmentManager(), "profile_picker");
-  }
-
-  private void showNewProfileDialog() {
     if (!isAdded()) return;
-    EditText input = new EditText(requireContext());
-    input.setHint(R.string.profile_name_hint);
-    input.setSingleLine(true);
-    new MaterialAlertDialogBuilder(requireContext())
-        .setTitle(R.string.profile_new)
-        .setView(input)
-        .setNegativeButton(android.R.string.cancel, null)
-        .setPositiveButton(
-            R.string.profile_create,
-            (d, w) -> {
-              String name = input.getText().toString().trim();
-              if (name.isEmpty()) {
-                UIUtils.showToast(requireContext(), R.string.profile_name_required, Toast.LENGTH_SHORT);
-                return;
-              }
-              profilesVm.createProfile(requireContext(), name);
-              UIUtils.showToast(
-                  requireContext(),
-                  getString(R.string.camera_profile_activated, name),
-                  Toast.LENGTH_SHORT);
-            })
-        .show();
+    ProfilePickerBottomSheetFragment.newInstance()
+        .show(getParentFragmentManager(), "profile_picker");
   }
 
   /** Processes a bitmap from PDF and feeds it into the normal workflow (Crop → OCR → Export). */

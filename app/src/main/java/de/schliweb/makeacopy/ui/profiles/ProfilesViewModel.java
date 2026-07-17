@@ -183,13 +183,26 @@ public class ProfilesViewModel extends BaseViewModel {
   }
 
   /**
-   * Activates the profile with the given id: marks it active in the database and applies its
-   * settings to SharedPreferences. Reloads the profile list on completion.
+   * Activates the profile with the given id: saves the current prefs back to whatever profile is
+   * currently active, then applies the new profile's settings to SharedPreferences. Reloads the
+   * profile list on completion.
    */
   public void activateProfile(@NonNull Context ctx, @NonNull String id) {
     executor.execute(
         () -> {
           try {
+            // Save current prefs into the departing profile so in-session changes survive.
+            List<SettingsProfileEntity> all = repository.getAll();
+            for (SettingsProfileEntity e : all) {
+              if (e.isActive && !e.id.equals(id)) {
+                e.settingsJson = SettingsSnapshotHelper.toJson(
+                    SettingsSnapshotHelper.captureFromPrefs(ctx));
+                e.updatedAt = System.currentTimeMillis();
+                repository.update(e);
+                break;
+              }
+            }
+
             SettingsProfileEntity entity = repository.getById(id);
             if (entity == null) {
               errorLiveData.postValue("Profile not found");

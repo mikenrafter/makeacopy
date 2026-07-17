@@ -714,6 +714,14 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     if (orientationListener != null) orientationListener.disable();
   }
 
+  @Override
+  public void onStop() {
+    super.onStop();
+    if (profilesVm != null) {
+      profilesVm.saveCurrentToActiveProfile(requireContext().getApplicationContext());
+    }
+  }
+
   // --------- Tiered binding without device checks ----------
 
   private void checkCameraPermission() {

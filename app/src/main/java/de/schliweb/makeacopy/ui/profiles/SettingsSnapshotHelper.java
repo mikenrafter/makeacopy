@@ -62,6 +62,16 @@ public final class SettingsSnapshotHelper {
     s.exposureCompensationEnabled = export.getBoolean("exposure_compensation_enabled", false);
     s.manualFocusEnabled = export.getBoolean("manual_focus_enabled", false);
     s.focusQualityIndicatorEnabled = export.getBoolean("focus_quality_indicator_enabled", false);
+    s.cameraZoomRatio = export.getFloat("camera_zoom_ratio", 1.0f);
+    s.exposureCompensationIndex = export.getInt("exposure_compensation_index", 0);
+    s.manualFocusProgress = export.getInt("manual_focus_progress", 0);
+    s.manualFocusPosition = export.getInt("manual_focus_position", 50);
+    s.ocrLanguage = export.getString("ocr_language", null);
+    s.ocrPrepMode = export.getInt("ocr_prep_mode", 2); // 2 = Robust default
+    s.ocrAutoRotateApplyExport = export.getBoolean("ocr_auto_rotate_apply_export", false);
+    s.layoutAnalysis = export.getBoolean("layout_analysis", false);
+    s.ocrPostProcessing = export.getBoolean("ocr_post_processing", true);
+    s.paddleBestOcr = export.getBoolean("paddle_best_ocr", false);
 
     // ── crop_options ────────────────────────────────────────────────────────
     SharedPreferences crop =
@@ -105,6 +115,16 @@ public final class SettingsSnapshotHelper {
     export.putBoolean("exposure_compensation_enabled", s.exposureCompensationEnabled);
     export.putBoolean("manual_focus_enabled", s.manualFocusEnabled);
     export.putBoolean("focus_quality_indicator_enabled", s.focusQualityIndicatorEnabled);
+    export.putFloat("camera_zoom_ratio", s.cameraZoomRatio);
+    export.putInt("exposure_compensation_index", s.exposureCompensationIndex);
+    export.putInt("manual_focus_progress", s.manualFocusProgress);
+    export.putInt("manual_focus_position", s.manualFocusPosition);
+    putStringOrRemove(export, "ocr_language", s.ocrLanguage);
+    export.putInt("ocr_prep_mode", s.ocrPrepMode);
+    export.putBoolean("ocr_auto_rotate_apply_export", s.ocrAutoRotateApplyExport);
+    export.putBoolean("layout_analysis", s.layoutAnalysis);
+    export.putBoolean("ocr_post_processing", s.ocrPostProcessing);
+    export.putBoolean("paddle_best_ocr", s.paddleBestOcr);
     export.apply();
 
     // ── crop_options ────────────────────────────────────────────────────────

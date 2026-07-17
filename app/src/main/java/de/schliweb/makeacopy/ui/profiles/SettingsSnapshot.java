@@ -130,4 +130,35 @@ public class SettingsSnapshot {
 
   /** Key: {@code focus_quality_indicator_enabled} */
   public boolean focusQualityIndicatorEnabled;
+
+  /** Key: {@code camera_zoom_ratio} */
+  public float cameraZoomRatio;
+
+  /** Key: {@code exposure_compensation_index} */
+  public int exposureCompensationIndex;
+
+  /** Key: {@code manual_focus_progress} */
+  public int manualFocusProgress;
+
+  /** Key: {@code manual_focus_position} */
+  public int manualFocusPosition;
+
+  // ── export_options SharedPreferences (OCR options) ────────────────────────
+  /** Key: {@code ocr_language} */
+  public String ocrLanguage;
+
+  /** Key: {@code ocr_prep_mode} — 0=Original, 1=Quick, 2=Robust */
+  public int ocrPrepMode;
+
+  /** Key: {@code ocr_auto_rotate_apply_export} */
+  public boolean ocrAutoRotateApplyExport;
+
+  /** Key: {@code layout_analysis} */
+  public boolean layoutAnalysis;
+
+  /** Key: {@code ocr_post_processing} */
+  public boolean ocrPostProcessing;
+
+  /** Key: {@code paddle_best_ocr} — use Paddle "best" model instead of "det" model. */
+  public boolean paddleBestOcr;
 }

@@ -3697,26 +3697,23 @@ public class TrapezoidSelectionView extends View {
 
           int ea = activeEdgeIndex, eb = (activeEdgeIndex + 1) % 4;
           if (edgeDragMode == EDGE_DRAG_RAIL) {
-            // Slide both corners along the edge tangent (shear).
+            // RAIL = drag along the edge tangent (edgeRailX/Y), which is perpendicular to the
+            // outward normal ("extension rail"). Dragging perpendicular to the extension rail
+            // scales the edge: the two corners fan out or compress symmetrically around the
+            // anchor midpoint while the midpoint stays fixed.
+            //
+            // Scale-up direction is determined by the slope of the tangent (edgeRailX/Y):
+            //   |slope| < 0.5  → tangent is nearly horizontal → rightward = expand
+            //   |slope| >= 0.5 → tangent is more vertical    → upward (−Y) = expand
             float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
-            updateCorner(ea, edgeAnchorXs[ea] + railD * edgeRailX, edgeAnchorYs[ea] + railD * edgeRailY);
-            updateCorner(eb, edgeAnchorXs[eb] + railD * edgeRailX, edgeAnchorYs[eb] + railD * edgeRailY);
-          } else {
-            // PERP: scale the edge length around its midpoint.
-            // Project drag onto the outward normal to get a signed displacement.
-            float perpD = (x - edgeDragDownX) * edgeAnchorNx + (y - edgeDragDownY) * edgeAnchorNy;
-            // Determine which perpendicular direction means "expand" using slope-based rule:
-            // |slope| < 0.5 → nearly horizontal: rightward = expand, leftward = shrink.
-            // |slope| >= 0.5 → more vertical: upward (negative screen-Y) = expand.
-            float slope = (Math.abs(edgeAnchorNx) > 1e-4f) ? edgeAnchorNy / edgeAnchorNx : Float.MAX_VALUE;
+            float slope = (Math.abs(edgeRailX) > 1e-4f) ? edgeRailY / edgeRailX : Float.MAX_VALUE;
             float scaleSign;
             if (slope < 0.5f && slope > -0.5f) {
-              scaleSign = edgeAnchorNx > 0 ? 1f : -1f;
+              scaleSign = edgeRailX > 0 ? 1f : -1f; // nearly horizontal: right = expand
             } else {
-              scaleSign = edgeAnchorNy < 0 ? 1f : -1f;
+              scaleSign = edgeRailY < 0 ? 1f : -1f; // more vertical: up (−Y) = expand
             }
-            float scaledD = scaleSign * perpD;
-            // Half-vector from midpoint to corner A, anchored at touch-down positions.
+            float scaledD = scaleSign * railD;
             float hx = edgeAnchorXs[ea] - edgeAnchorMidX;
             float hy = edgeAnchorYs[ea] - edgeAnchorMidY;
             float halfLen = (float) Math.hypot(hx, hy);
@@ -3725,6 +3722,23 @@ public class TrapezoidSelectionView extends View {
               float ratio = newHalfLen / halfLen;
               updateCorner(ea, edgeAnchorMidX + hx * ratio, edgeAnchorMidY + hy * ratio);
               updateCorner(eb, edgeAnchorMidX - hx * ratio, edgeAnchorMidY - hy * ratio);
+            }
+          } else {
+            // PERP = drag along the outward normal ("extension rail").
+            // This translates the entire edge inward or outward along the normal.
+            boolean mirrorOpposite = (angleSnapMode == AngleSnapMode.PARALLELOGRAM);
+            CropEdgeGeometry.EdgeTranslation res =
+                CropEdgeGeometry.applyEdgeTranslation(
+                    edgeAnchorXs, edgeAnchorYs, activeEdgeIndex,
+                    edgeAnchorMidX, edgeAnchorMidY, edgeAnchorNx, edgeAnchorNy,
+                    x, y, mirrorOpposite);
+            if (res.applied) {
+              if (mirrorOpposite) {
+                for (int i = 0; i < 4; i++) updateCorner(i, res.xs[i], res.ys[i]);
+              } else {
+                updateCorner(ea, res.xs[ea], res.ys[ea]);
+                updateCorner(eb, res.xs[eb], res.ys[eb]);
+              }
             }
           }
           // Show magnifiers at the two corner handles being dragged.
@@ -3802,46 +3816,76 @@ public class TrapezoidSelectionView extends View {
           }
           if (edgeDragMode == EDGE_DRAG_UNKNOWN) return true; // still deciding
           int imw = getWidth(), imh = getHeight();
-          float dx, dy;
+          // Compute the new absolute positions of both inner-edge endpoints.
+          // newAx/Ay = endpoint A (topInserted or rightInserted); newBx/By = endpoint B.
+          float newAx, newAy, newBx, newBy;
           if (edgeDragMode == EDGE_DRAG_RAIL) {
-            // Slide both endpoints along their shared rail direction
+            // RAIL = drag along the inner edge's tangent (edgeRailX/Y), which is perpendicular
+            // to innerEdgeNormX/Y (the "extension rail"). Dragging perpendicular to the extension
+            // rail scales the inner edge: the two endpoints fan out or compress symmetrically
+            // around the anchor midpoint (scaleEdgeMidX/Y).
+            //
+            // Scale-up direction is determined by the slope of the tangent (edgeRailX/Y):
+            //   |slope| < 0.5  → tangent is nearly horizontal → rightward = expand
+            //   |slope| >= 0.5 → tangent is more vertical    → upward (−Y) = expand
             float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
-            dx = railD * edgeRailX;
-            dy = railD * edgeRailY;
+            float slope = (Math.abs(edgeRailX) > 1e-4f) ? edgeRailY / edgeRailX : Float.MAX_VALUE;
+            float scaleSign;
+            if (slope < 0.5f && slope > -0.5f) {
+              scaleSign = edgeRailX > 0 ? 1f : -1f; // nearly horizontal: right = expand
+            } else {
+              scaleSign = edgeRailY < 0 ? 1f : -1f; // more vertical: up (−Y) = expand
+            }
+            float scaledD = scaleSign * railD;
+            float hx = scaleEdgeAx - scaleEdgeMidX;
+            float hy = scaleEdgeAy - scaleEdgeMidY;
+            float halfLen = (float) Math.hypot(hx, hy);
+            if (halfLen < 1e-3f) { invalidate(); return true; }
+            float newHalfLen = Math.max(10f, halfLen + scaledD);
+            float ratio = newHalfLen / halfLen;
+            newAx = scaleEdgeMidX + hx * ratio;
+            newAy = scaleEdgeMidY + hy * ratio;
+            newBx = scaleEdgeMidX - hx * ratio;
+            newBy = scaleEdgeMidY - hy * ratio;
           } else {
-            // PERP: project onto the inner edge's normal (existing behavior)
+            // PERP = drag along innerEdgeNormX/Y ("extension rail").
+            // Translates both endpoints together along the inner edge's normal.
             float innerD = (x - scaleEdgeMidX) * innerEdgeNormX + (y - scaleEdgeMidY) * innerEdgeNormY;
-            dx = innerD * innerEdgeNormX;
-            dy = innerD * innerEdgeNormY;
+            float dx = innerD * innerEdgeNormX;
+            float dy = innerD * innerEdgeNormY;
+            newAx = scaleEdgeAx + dx;
+            newAy = scaleEdgeAy + dy;
+            newBx = scaleEdgeBx + dx;
+            newBy = scaleEdgeBy + dy;
           }
           if (activeScaleEdgeId >= 100 && activeScaleEdgeId < 200) {
             int i = activeScaleEdgeId - 100;
             if (i < topInserted.size()) {
-              topInserted.get(i)[0]    = Math.max(0f, Math.min(1f, (scaleEdgeAx + dx) / imw));
-              topInserted.get(i)[1]    = Math.max(0f, Math.min(1f, (scaleEdgeAy + dy) / imh));
-              bottomInserted.get(i)[0] = Math.max(0f, Math.min(1f, (scaleEdgeBx + dx) / imw));
-              bottomInserted.get(i)[1] = Math.max(0f, Math.min(1f, (scaleEdgeBy + dy) / imh));
+              topInserted.get(i)[0]    = Math.max(0f, Math.min(1f, newAx / imw));
+              topInserted.get(i)[1]    = Math.max(0f, Math.min(1f, newAy / imh));
+              bottomInserted.get(i)[0] = Math.max(0f, Math.min(1f, newBx / imw));
+              bottomInserted.get(i)[1] = Math.max(0f, Math.min(1f, newBy / imh));
             }
           } else if (activeScaleEdgeId >= 200 && activeScaleEdgeId < 500) {
             int j = activeScaleEdgeId - 200;
             if (j < rightInserted.size()) {
-              rightInserted.get(j)[0] = Math.max(0f, Math.min(1f, (scaleEdgeAx + dx) / imw));
-              rightInserted.get(j)[1] = Math.max(0f, Math.min(1f, (scaleEdgeAy + dy) / imh));
-              leftInserted.get(j)[0]  = Math.max(0f, Math.min(1f, (scaleEdgeBx + dx) / imw));
-              leftInserted.get(j)[1]  = Math.max(0f, Math.min(1f, (scaleEdgeBy + dy) / imh));
+              rightInserted.get(j)[0] = Math.max(0f, Math.min(1f, newAx / imw));
+              rightInserted.get(j)[1] = Math.max(0f, Math.min(1f, newAy / imh));
+              leftInserted.get(j)[0]  = Math.max(0f, Math.min(1f, newBx / imw));
+              leftInserted.get(j)[1]  = Math.max(0f, Math.min(1f, newBy / imh));
             }
           }
-          // Show magnifiers at both endpoints of the inner edge being moved.
+          // Show magnifiers at the two current endpoint positions.
           ensureMagnifier();
           ensureMagnifier2();
           if (magnifier != null) {
-            float[] pa = {scaleEdgeAx + dx, scaleEdgeAy + dy};
+            float[] pa = {newAx, newAy};
             viewMatrix.mapPoints(pa);
             PointF srcA = toSourceCoords(pa[0], pa[1]);
             try { magnifier.show(srcA.x, srcA.y); } catch (Throwable ignore) {}
           }
           if (magnifier2 != null) {
-            float[] pb = {scaleEdgeBx + dx, scaleEdgeBy + dy};
+            float[] pb = {newBx, newBy};
             viewMatrix.mapPoints(pb);
             PointF srcB = toSourceCoords(pb[0], pb[1]);
             try { magnifier2.show(srcB.x, srcB.y); } catch (Throwable ignore) {}

@@ -433,60 +433,118 @@ public final class OpenCVUtils {
     // Store column widths in state for OCR slice support
     state.columnWidths = colWidths;
 
-    // ── Step 3: Warp each cell and assemble into output bitmap ──
-    Bitmap output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
-    Canvas canvas = new Canvas(output);
+    // ── Step 3: Warp the full grid in one remap pass (safe-mode: per-cell Canvas fallback) ──
+    if (!isSafeMode()) {
+      // Build cumulative edge arrays from colWidths / rowHeights
+      float[] colEdges = new float[cols + 1];
+      float[] rowEdges = new float[rows + 1];
+      colEdges[0] = 0f;
+      for (int c = 0; c < cols; c++) colEdges[c + 1] = colEdges[c] + colWidths[c];
+      rowEdges[0] = 0f;
+      for (int r = 0; r < rows; r++) rowEdges[r + 1] = rowEdges[r] + rowHeights[r];
 
-    float yOffset = 0f;
-    for (int r = 0; r < rows; r++) {
-      float xOffset = 0f;
-      int cellH = Math.max(1, Math.round(rowHeights[r]));
-      for (int c = 0; c < cols; c++) {
-        int cellW = Math.max(1, Math.round(colWidths[c]));
+      // Allocate remap tables (CV_32FC1: one float per pixel)
+      Mat mapX = new Mat(outH, outW, CvType.CV_32FC1);
+      Mat mapY = new Mat(outH, outW, CvType.CV_32FC1);
+      float[] mapXData = new float[outW * outH];
+      float[] mapYData = new float[outW * outH];
 
-        // Source quad for this cell (TL, TR, BR, BL order)
-        Point cellTL = new Point(gx[c][r],         gy[c][r]);
-        Point cellTR = new Point(gx[c + 1][r],     gy[c + 1][r]);
-        Point cellBR = new Point(gx[c + 1][r + 1], gy[c + 1][r + 1]);
-        Point cellBL = new Point(gx[c][r + 1],     gy[c][r + 1]);
-        Point[] cellCorners = new Point[]{cellTL, cellTR, cellBR, cellBL};
+      // Fill remap tables: for each output pixel bilinearly interpolate its source coordinate
+      // from the four corners of the cell it falls in.  C0-continuous at every seam —
+      // both sides sample from the same shared source edge, so there is no pixel jump.
+      for (int r = 0; r < rows; r++) {
+        float y0 = rowEdges[r], y1 = rowEdges[r + 1];
+        int iy0 = Math.round(y0), iy1 = Math.round(y1);
+        for (int c = 0; c < cols; c++) {
+          float x0 = colEdges[c], x1 = colEdges[c + 1];
+          int ix0 = Math.round(x0), ix1 = Math.round(x1);
 
-        // Compute aspect ratio for the cell to pass to FIXED_RATIO mode (if needed)
-        Double cellRatio = targetShortOverLong;
-        if (mode == WarpMode.FIXED_RATIO) {
-          // Override with the cell's own natural ratio to prevent distortion
-          float shortSide = Math.min(cellW, cellH);
-          float longSide  = Math.max(cellW, cellH);
-          if (longSide > 0f) {
-            cellRatio = (double) (shortSide / longSide);
+          float tlx = gx[c][r],         tly = gy[c][r];
+          float trx = gx[c + 1][r],     tryV = gy[c + 1][r];
+          float brx = gx[c + 1][r + 1], bry = gy[c + 1][r + 1];
+          float blx = gx[c][r + 1],     bly = gy[c][r + 1];
+
+          float cellW = x1 - x0;
+          float cellH = y1 - y0;
+
+          for (int oy = iy0; oy < iy1 && oy < outH; oy++) {
+            float v = (oy - y0) / cellH;
+            for (int ox = ix0; ox < ix1 && ox < outW; ox++) {
+              float u = (ox - x0) / cellW;
+              float omU = 1f - u, omV = 1f - v;
+              int idx = oy * outW + ox;
+              mapXData[idx] = omU * omV * tlx + u * omV * trx + u * v * brx + omU * v * blx;
+              mapYData[idx] = omU * omV * tly + u * omV * tryV + u * v * bry + omU * v * bly;
+            }
           }
         }
-
-        Bitmap cellBitmap = applyPerspectiveCorrection(originalBitmap, cellCorners, mode, cellRatio);
-
-        // Scale cell bitmap to exact target size if needed
-        if (cellBitmap != null && cellBitmap != originalBitmap
-            && (cellBitmap.getWidth() != cellW || cellBitmap.getHeight() != cellH)) {
-          Bitmap scaled = Bitmap.createScaledBitmap(cellBitmap, cellW, cellH, true);
-          if (scaled != cellBitmap) {
-            cellBitmap.recycle();
-            cellBitmap = scaled;
-          }
-        }
-
-        if (cellBitmap != null && cellBitmap != originalBitmap) {
-          canvas.drawBitmap(cellBitmap, xOffset, yOffset, null);
-          cellBitmap.recycle();
-        } else {
-          Log.w(TAG, "applyPerspectiveCorrectionWithPolygon: cell (" + c + "," + r + ") warp failed, skipping");
-        }
-
-        xOffset += cellW;
       }
-      yOffset += cellH;
-    }
+      mapX.put(0, 0, mapXData);
+      mapY.put(0, 0, mapYData);
 
-    return output;
+      Bitmap bitmapForCv = ensureBitmapToMatCompatible(originalBitmap);
+      Mat srcMat = new Mat();
+      Mat dstMat = new Mat();
+      Bitmap output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+      try {
+        Utils.bitmapToMat(bitmapForCv, srcMat);
+        Imgproc.remap(srcMat, dstMat, mapX, mapY,
+            Imgproc.INTER_LINEAR, Core.BORDER_REPLICATE,
+            new Scalar(255, 255, 255, 255));
+        Utils.matToBitmap(dstMat, output);
+        return output;
+      } catch (Throwable t) {
+        Log.w(TAG, "applyPerspectiveCorrectionWithPolygon: remap failed, returning original", t);
+        return originalBitmap;
+      } finally {
+        release(srcMat, dstMat, mapX, mapY);
+      }
+    } else {
+      // ── Safe-mode fallback: warp each cell independently and assemble onto a Canvas ──
+      Bitmap output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+      Canvas canvas = new Canvas(output);
+
+      float yOffset = 0f;
+      for (int r = 0; r < rows; r++) {
+        float xOffset = 0f;
+        int cellH = Math.max(1, Math.round(rowHeights[r]));
+        for (int c = 0; c < cols; c++) {
+          int cellW = Math.max(1, Math.round(colWidths[c]));
+
+          Point cellTL = new Point(gx[c][r],         gy[c][r]);
+          Point cellTR = new Point(gx[c + 1][r],     gy[c + 1][r]);
+          Point cellBR = new Point(gx[c + 1][r + 1], gy[c + 1][r + 1]);
+          Point cellBL = new Point(gx[c][r + 1],     gy[c][r + 1]);
+          Point[] cellCorners = new Point[]{cellTL, cellTR, cellBR, cellBL};
+
+          Double cellRatio = targetShortOverLong;
+          if (mode == WarpMode.FIXED_RATIO) {
+            float shortSide = Math.min(cellW, cellH);
+            float longSide  = Math.max(cellW, cellH);
+            if (longSide > 0f) cellRatio = (double) (shortSide / longSide);
+          }
+
+          Bitmap cellBitmap = applyPerspectiveCorrection(originalBitmap, cellCorners, mode, cellRatio);
+
+          if (cellBitmap != null && cellBitmap != originalBitmap
+              && (cellBitmap.getWidth() != cellW || cellBitmap.getHeight() != cellH)) {
+            Bitmap scaled = Bitmap.createScaledBitmap(cellBitmap, cellW, cellH, true);
+            if (scaled != cellBitmap) { cellBitmap.recycle(); cellBitmap = scaled; }
+          }
+
+          if (cellBitmap != null && cellBitmap != originalBitmap) {
+            canvas.drawBitmap(cellBitmap, xOffset, yOffset, null);
+            cellBitmap.recycle();
+          } else {
+            Log.w(TAG, "applyPerspectiveCorrectionWithPolygon: cell (" + c + "," + r + ") warp failed");
+          }
+
+          xOffset += cellW;
+        }
+        yOffset += cellH;
+      }
+      return output;
+    }
   }
 
   /**

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MakeACopy</string>
+    <string name="app_name">MakeACopy-profilesalpha</string>
 
     <string name="tip_text_mode_editing">โหมดข้อความ:
         การขึ้นบรรทัดใหม่และเครื่องหมายวรรคตอนจะถูกปรับให้เป็นช่องว่างในขณะนี้ หากป้อนคำจำนวนน้อยกว่าที่ระบบรู้จำได้ คำ

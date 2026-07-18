@@ -58,7 +58,21 @@ build: ensure-externals
 # Install on a connected device
 install: ensure-externals
 	$(RUN) ./gradlew assemblePaddleDebug
-	adb install -r app/build/outputs/apk/paddle/debug/app-paddle-debug.apk
+	@apk_dir=app/build/outputs/apk/paddle/debug; \
+	 apk="$$apk_dir/app-paddle-debug.apk"; \
+	 if [ ! -f "$$apk" ]; then \
+	   device_abi="$$(adb shell getprop ro.product.cpu.abi 2>/dev/null | tr -d '\r')"; \
+	   echo "ABI splits detected; device ABI: $$device_abi"; \
+	   apk="$$apk_dir/app-paddle-$$device_abi-debug.apk"; \
+	   if [ ! -f "$$apk" ]; then \
+	     apk="$$(find "$$apk_dir" -maxdepth 1 -name 'app-paddle-*-debug.apk' | head -1)"; \
+	   fi; \
+	 fi; \
+	 if [ -z "$$apk" ] || [ ! -f "$$apk" ]; then \
+	   echo "error: no APK found in $$apk_dir" >&2; exit 1; \
+	 fi; \
+	 echo "Installing $$(basename $$apk)..."; \
+	 adb install -r "$$apk"
 
 # Build, boot (or reuse) the Android emulator, then install MakeACopy.
 # Requires: nix develop shell (provides ANDROID_SDK_ROOT, adb, emulator, avdmanager).

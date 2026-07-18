@@ -330,6 +330,7 @@ public class CropFragment extends Fragment {
     setupSnapToggleButton();
     setupEdgeLockButton();
     setupInteractionModeButtons();
+    setupUndoRedoButtons();
 
     // Curved-edges toggle (Issue #91: manual dewarping of curved book pages)
     setupCurvedToggleButton();
@@ -369,6 +370,11 @@ public class CropFragment extends Fragment {
                   binding.trapezoidSelection.setPreCroppedHint(
                       cameraViewModel != null && cameraViewModel.isImageSourceImported());
                   binding.trapezoidSelection.setImageBitmap(safe);
+                  // Clear undo history for new scans; preserve it across re-edit so the user can
+                  // still undo edits from a previous crop session.
+                  if (!Boolean.TRUE.equals(cropViewModel.isCameFromExport().getValue())) {
+                    binding.trapezoidSelection.clearHistory();
+                  }
                   // FR #72 — Re-Edit: pre-populate trapezoid corners from the previously
                   // accepted crop and apply the previously accepted user rotation, so the
                   // user re-enters the exact same shape they had on the first pass instead
@@ -1864,27 +1870,21 @@ public class CropFragment extends Fragment {
 
   private void applySnapToggleVisuals(AngleSnapMode mode) {
     if (binding == null) return;
+    int iconRes;
+    switch (mode) {
+      case RIGHT_ANGLE:   iconRes = R.drawable.ic_right_angle;       break;
+      case PARALLELOGRAM: iconRes = R.drawable.ic_snap_parallelogram; break;
+      default:            iconRes = R.drawable.ic_snap_free;          break;
+    }
+    binding.cropSnapToggleButton.setImageResource(iconRes);
     boolean active = mode != AngleSnapMode.FREE;
     binding.cropSnapToggleButton.setSelected(active);
-    int tint;
-    if (active) {
-      // Dynamic-color aware: use the theme's primary color token instead of a static color.
-      android.util.TypedValue tvActive = new android.util.TypedValue();
-      requireContext()
-          .getTheme()
-          .resolveAttribute(androidx.appcompat.R.attr.colorPrimary, tvActive, true);
-      tint =
-          tvActive.resourceId != 0
-              ? androidx.core.content.ContextCompat.getColor(requireContext(), tvActive.resourceId)
-              : tvActive.data;
-    } else {
-      android.util.TypedValue tv = new android.util.TypedValue();
-      requireContext().getTheme().resolveAttribute(android.R.attr.colorControlNormal, tv, true);
-      tint =
-          tv.resourceId != 0
-              ? androidx.core.content.ContextCompat.getColor(requireContext(), tv.resourceId)
-              : tv.data;
-    }
+    int tintAttr = active ? androidx.appcompat.R.attr.colorPrimary : androidx.appcompat.R.attr.colorControlNormal;
+    android.util.TypedValue tv = new android.util.TypedValue();
+    requireContext().getTheme().resolveAttribute(tintAttr, tv, true);
+    int tint = tv.resourceId != 0
+        ? androidx.core.content.ContextCompat.getColor(requireContext(), tv.resourceId)
+        : tv.data;
     androidx.core.widget.ImageViewCompat.setImageTintList(
         binding.cropSnapToggleButton, android.content.res.ColorStateList.valueOf(tint));
   }
@@ -1910,18 +1910,74 @@ public class CropFragment extends Fragment {
 
   private void applyEdgeLockVisuals(EdgeLengthLockMode mode) {
     if (binding == null) return;
-    binding.cropEdgeLockButton.setSelected(mode != EdgeLengthLockMode.NONE);
+    int iconRes;
+    switch (mode) {
+      case LOCK_HORIZONTAL: iconRes = R.drawable.ic_lock_horizontal; break;
+      case LOCK_VERTICAL:   iconRes = R.drawable.ic_lock_vertical;   break;
+      default:              iconRes = R.drawable.ic_lock_none;        break;
+    }
+    binding.cropEdgeLockButton.setImageResource(iconRes);
+    boolean active = mode != EdgeLengthLockMode.NONE;
+    binding.cropEdgeLockButton.setSelected(active);
+    setModeButtonActive(binding.cropEdgeLockButton, active);
   }
 
-  // ── Task 3c: Interaction mode buttons ─────────────────────────────────────
+  // ── Interaction mode buttons ──────────────────────────────────────────────
+
+  // Vertex toggle: 0=DISABLED, 1=ADD, 2=REMOVE
+  private int vertexCycleState = 0;
 
   private void setupInteractionModeButtons() {
-    setupInteractionModeButton(binding.cropAddVertexButton, CropInteractionMode.ADD_VERTEX);
-    setupInteractionModeButton(binding.cropRemoveVertexButton, CropInteractionMode.REMOVE_VERTEX);
-    setupInteractionModeButton(binding.cropScaleEdgesButton, CropInteractionMode.SCALE_EDGES);
+    setupVertexToggleButton();
     setupInteractionModeButton(binding.cropColumnarSplitButton, CropInteractionMode.COLUMNAR_SPLIT);
-    // Apply initial inactive tint to all mode buttons
     updateInteractionModeButtons();
+  }
+
+  /** Vertex toggle: cycles DISABLED → ADD → REMOVE → DISABLED, swapping icon each time. */
+  private void setupVertexToggleButton() {
+    vertexCycleState = 0;
+    applyVertexToggleVisuals();
+    binding.cropAddVertexButton.setOnClickListener(
+        v -> {
+          vertexCycleState = (vertexCycleState + 1) % 3;
+          CropInteractionMode mode;
+          switch (vertexCycleState) {
+            case 1:  mode = CropInteractionMode.ADD_VERTEX;    break;
+            case 2:  mode = CropInteractionMode.REMOVE_VERTEX; break;
+            default: mode = CropInteractionMode.STANDARD;      break;
+          }
+          binding.trapezoidSelection.setInteractionMode(mode);
+          applyVertexToggleVisuals();
+          updateModeLabel(mode);
+          int msgRes;
+          switch (vertexCycleState) {
+            case 1:  msgRes = R.string.crop_vertex_add;      break;
+            case 2:  msgRes = R.string.crop_vertex_remove;   break;
+            default: msgRes = R.string.crop_vertex_disabled; break;
+          }
+          showToolbarToast(getString(msgRes));
+        });
+  }
+
+  private void applyVertexToggleVisuals() {
+    if (binding == null) return;
+    switch (vertexCycleState) {
+      case 1: // ADD
+        binding.cropAddVertexButton.setImageResource(R.drawable.ic_add);
+        binding.cropAddVertexButton.setAlpha(1f);
+        setModeButtonActive(binding.cropAddVertexButton, true);
+        break;
+      case 2: // REMOVE
+        binding.cropAddVertexButton.setImageResource(R.drawable.ic_close);
+        binding.cropAddVertexButton.setAlpha(1f);
+        setModeButtonActive(binding.cropAddVertexButton, true);
+        break;
+      default: // DISABLED
+        binding.cropAddVertexButton.setImageResource(R.drawable.ic_add);
+        binding.cropAddVertexButton.setAlpha(0.4f);
+        setModeButtonActive(binding.cropAddVertexButton, false);
+        break;
+    }
   }
 
   private void setupInteractionModeButton(android.widget.ImageButton btn, CropInteractionMode mode) {
@@ -1937,12 +1993,12 @@ public class CropFragment extends Fragment {
   private void updateInteractionModeButtons() {
     if (binding == null) return;
     CropInteractionMode mode = binding.trapezoidSelection.getInteractionMode();
-    setModeButtonActive(binding.cropAddVertexButton,    mode == CropInteractionMode.ADD_VERTEX);
-    setModeButtonActive(binding.cropRemoveVertexButton, mode == CropInteractionMode.REMOVE_VERTEX);
-    setModeButtonActive(binding.cropScaleEdgesButton,   mode == CropInteractionMode.SCALE_EDGES);
-    setModeButtonActive(binding.cropColumnarSplitButton,mode == CropInteractionMode.COLUMNAR_SPLIT);
-
-    // Update mode label
+    // Sync vertex toggle state with external mode changes (e.g. programmatic resets)
+    if (mode == CropInteractionMode.ADD_VERTEX) vertexCycleState = 1;
+    else if (mode == CropInteractionMode.REMOVE_VERTEX) vertexCycleState = 2;
+    else if (mode != CropInteractionMode.COLUMNAR_SPLIT) vertexCycleState = 0;
+    applyVertexToggleVisuals();
+    setModeButtonActive(binding.cropColumnarSplitButton, mode == CropInteractionMode.COLUMNAR_SPLIT);
     updateModeLabel(mode);
   }
 
@@ -1967,11 +2023,63 @@ public class CropFragment extends Fragment {
     switch (mode) {
       case ADD_VERTEX:     strRes = R.string.crop_mode_add_vertex;     break;
       case REMOVE_VERTEX:  strRes = R.string.crop_mode_remove_vertex;  break;
-      case SCALE_EDGES:    strRes = R.string.crop_mode_scale_edges;    break;
       case COLUMNAR_SPLIT: strRes = R.string.crop_mode_columnar_split; break;
       default:             strRes = R.string.crop_mode_standard;       break;
     }
     binding.cropModeLabel.setText(strRes);
+  }
+
+  private void showToolbarToast(String msg) {
+    try {
+      android.widget.Toast.makeText(requireContext(), msg, android.widget.Toast.LENGTH_SHORT).show();
+    } catch (Throwable ignore) {}
+  }
+
+  private void setupUndoRedoButtons() {
+    if (binding == null) return;
+    binding.trapezoidSelection.setOnHistoryChangedListener(
+        (canUndo, canRedo) -> {
+          if (binding == null) return;
+          binding.cropUndoButton.setEnabled(canUndo);
+          binding.cropUndoButton.setAlpha(canUndo ? 1f : 0.3f);
+          binding.cropRedoButton.setEnabled(canRedo);
+          binding.cropRedoButton.setAlpha(canRedo ? 1f : 0.3f);
+        });
+    binding.cropUndoButton.setEnabled(false);
+    binding.cropUndoButton.setAlpha(0.3f);
+    binding.cropRedoButton.setEnabled(false);
+    binding.cropRedoButton.setAlpha(0.3f);
+    binding.cropUndoButton.setOnClickListener(v -> binding.trapezoidSelection.undo());
+    binding.cropRedoButton.setOnClickListener(v -> binding.trapezoidSelection.redo());
+  }
+
+  private String snapModeToast(AngleSnapMode mode) {
+    switch (mode) {
+      case RIGHT_ANGLE:    return getString(R.string.toast_snap_right_angle);
+      case PARALLELOGRAM:  return getString(R.string.toast_snap_parallelogram);
+      default:             return getString(R.string.toast_snap_free);
+    }
+  }
+
+  private String edgeLockModeToast(EdgeLengthLockMode mode) {
+    switch (mode) {
+      case LOCK_HORIZONTAL: return getString(R.string.toast_edge_lock_horizontal);
+      case LOCK_VERTICAL:   return getString(R.string.toast_edge_lock_vertical);
+      default:              return getString(R.string.toast_edge_lock_none);
+    }
+  }
+
+  private String interactionModeToast(CropInteractionMode next, CropInteractionMode tappedMode) {
+    if (next == CropInteractionMode.STANDARD) {
+      switch (tappedMode) {
+        case COLUMNAR_SPLIT: return getString(R.string.toast_mode_columnar_split_off);
+        default:             return "";
+      }
+    }
+    switch (next) {
+      case COLUMNAR_SPLIT: return getString(R.string.toast_mode_columnar_split_on);
+      default:             return "";
+    }
   }
 
   private void showAspectChooserDialog() {

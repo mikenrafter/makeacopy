@@ -563,9 +563,34 @@ public class TrapezoidSelectionView extends View {
   private final float[] parallelAnchorXs = new float[4];
   private final float[] parallelAnchorYs = new float[4];
 
+  // Direction-detection for inner/sub-segment edge drag in STANDARD mode
+  private static final float EDGE_DIR_THRESHOLD_DP = 6f;
+  private static final int EDGE_DRAG_UNKNOWN = 0;
+  private static final int EDGE_DRAG_RAIL    = 1; // along edge direction
+  private static final int EDGE_DRAG_PERP    = 2; // perpendicular (translate)
+  private int edgeDragMode = EDGE_DRAG_UNKNOWN;
+  private float edgeDragDownX, edgeDragDownY;
+  private float edgeRailX, edgeRailY; // unit vector along active edge at ACTION_DOWN
+
   // Inner-grid paint objects (initialised in initInnerGridPaints())
   @Nullable private Paint innerGridPaint;
   @Nullable private Paint columnSplitPaint;
+  @Nullable private Paint edgeGuideLinePaint;
+
+  // === Undo / Redo history ===
+  private static final int HISTORY_MAX = 20;
+  private final java.util.ArrayDeque<CropPolygonState> undoStack = new java.util.ArrayDeque<>();
+  private final java.util.ArrayDeque<CropPolygonState> redoStack = new java.util.ArrayDeque<>();
+
+  public interface OnHistoryChangedListener {
+    void onHistoryChanged(boolean canUndo, boolean canRedo);
+  }
+
+  @Nullable private OnHistoryChangedListener historyChangedListener;
+
+  public void setOnHistoryChangedListener(@Nullable OnHistoryChangedListener l) {
+    this.historyChangedListener = l;
+  }
 
   /** Listener fired when the polygon vertex lists change (add/remove vertex). */
   public interface OnPolygonChangedListener {
@@ -658,6 +683,50 @@ public class TrapezoidSelectionView extends View {
     suppressInitOnce = true;
     userHasEdited = true;
     invalidate();
+  }
+
+  // === Undo / Redo history helpers ===
+
+  private void pushHistoryEntry() {
+    undoStack.addLast(getPolygonState());
+    if (undoStack.size() > HISTORY_MAX) undoStack.removeFirst();
+    redoStack.clear();
+    notifyHistoryChanged();
+  }
+
+  private void notifyHistoryChanged() {
+    if (historyChangedListener != null) {
+      try {
+        historyChangedListener.onHistoryChanged(!undoStack.isEmpty(), !redoStack.isEmpty());
+      } catch (Throwable ignore) {}
+    }
+  }
+
+  public boolean canUndo() { return !undoStack.isEmpty(); }
+  public boolean canRedo() { return !redoStack.isEmpty(); }
+
+  public void undo() {
+    if (undoStack.isEmpty()) return;
+    redoStack.addLast(getPolygonState());
+    if (redoStack.size() > HISTORY_MAX) redoStack.removeFirst();
+    restorePolygonState(undoStack.removeLast());
+    notifyHistoryChanged();
+    invalidate();
+  }
+
+  public void redo() {
+    if (redoStack.isEmpty()) return;
+    undoStack.addLast(getPolygonState());
+    if (undoStack.size() > HISTORY_MAX) undoStack.removeFirst();
+    restorePolygonState(redoStack.removeLast());
+    notifyHistoryChanged();
+    invalidate();
+  }
+
+  public void clearHistory() {
+    undoStack.clear();
+    redoStack.clear();
+    notifyHistoryChanged();
   }
 
   public void setAutoInitIdleDelayMs(int ms) {
@@ -891,6 +960,14 @@ public class TrapezoidSelectionView extends View {
     columnSplitPaint.setColor(Color.rgb(30, 144, 255)); // dodger blue
     columnSplitPaint.setStrokeWidth(strokeWidth);
     columnSplitPaint.setPathEffect(dash);
+
+    android.graphics.DashPathEffect guideDash = new android.graphics.DashPathEffect(
+        new float[]{12f * density, 8f * density}, 0f);
+    edgeGuideLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    edgeGuideLinePaint.setStyle(Paint.Style.STROKE);
+    edgeGuideLinePaint.setColor(Color.argb(80, 255, 255, 255)); // faded white
+    edgeGuideLinePaint.setStrokeWidth(2f * density);
+    edgeGuideLinePaint.setPathEffect(guideDash);
   }
 
   /**
@@ -2607,6 +2684,25 @@ public class TrapezoidSelectionView extends View {
       drawInnerGridLines(canvas);
     }
 
+    // Guide line: show locked drag direction once edgeDragMode is determined.
+    if (edgeDragMode != EDGE_DRAG_UNKNOWN && edgeGuideLinePaint != null
+        && (activeScaleEdgeId >= 100 || activeSubSegEdge >= 0)) {
+      float midX, midY, dirX, dirY;
+      if (activeScaleEdgeId >= 100) {
+        midX = scaleEdgeMidX; midY = scaleEdgeMidY;
+      } else {
+        midX = subSegAnchorMidX; midY = subSegAnchorMidY;
+      }
+      if (edgeDragMode == EDGE_DRAG_RAIL) {
+        dirX = edgeRailX; dirY = edgeRailY;
+      } else {
+        dirX = -edgeRailY; dirY = edgeRailX; // perp to rail
+      }
+      float L = Math.max(getWidth(), getHeight()) * 2f;
+      canvas.drawLine(midX - dirX * L, midY - dirY * L,
+                      midX + dirX * L, midY + dirY * L, edgeGuideLinePaint);
+    }
+
     // B1: Draw circle handles at each inserted vertex position (active one highlighted).
     // In SCALE_EDGES mode these are drawn later (with SCALE_EDGES-specific active IDs).
     if (interactionMode != CropInteractionMode.COLUMNAR_SPLIT
@@ -3244,6 +3340,12 @@ public class TrapezoidSelectionView extends View {
           try { getParent().requestDisallowInterceptTouchEvent(true); } catch (Throwable ignore) {}
           updateSystemGestureExclusion();
           notifyDragStateChanged(true);
+          // Rail = along edge (perpendicular to the sub-segment normal)
+          edgeDragMode = EDGE_DRAG_UNKNOWN;
+          edgeDragDownX = x;
+          edgeDragDownY = y;
+          edgeRailX = -subSegNormY;
+          edgeRailY =  subSegNormX;
           invalidate();
           return true;
         }
@@ -3317,6 +3419,12 @@ public class TrapezoidSelectionView extends View {
             try { getParent().requestDisallowInterceptTouchEvent(true); } catch (Throwable ignore) {}
             updateSystemGestureExclusion();
             notifyDragStateChanged(true);
+            // Compute rail from the inner edge's normalised direction
+            edgeDragMode = EDGE_DRAG_UNKNOWN;
+            edgeDragDownX = x;
+            edgeDragDownY = y;
+            edgeRailX = -innerEdgeNormX;
+            edgeRailY = -innerEdgeNormY;
             invalidate();
             return true;
           }
@@ -3630,10 +3738,31 @@ public class TrapezoidSelectionView extends View {
           cancelAdjustIdle();
           try { getParent().requestDisallowInterceptTouchEvent(true); } catch (Throwable ignore) {}
           updateSystemGestureExclusion();
+          // Direction-detection: lock to PERP or RAIL once threshold exceeded.
+          if (edgeDragMode == EDGE_DRAG_UNKNOWN) {
+            float thresh = EDGE_DIR_THRESHOLD_DP * getResources().getDisplayMetrics().density;
+            float ddx = x - edgeDragDownX, ddy = y - edgeDragDownY;
+            if (ddx * ddx + ddy * ddy >= thresh * thresh) {
+              float dotRail = ddx * edgeRailX + ddy * edgeRailY;
+              float dotPerp = ddx * (-edgeRailY) + ddy * edgeRailX;
+              edgeDragMode = (Math.abs(dotRail) >= Math.abs(dotPerp)) ? EDGE_DRAG_RAIL : EDGE_DRAG_PERP;
+              invalidate();
+            }
+          }
+          if (edgeDragMode == EDGE_DRAG_UNKNOWN) return true; // still deciding
           int imw = getWidth(), imh = getHeight();
-          float innerD = (x - scaleEdgeMidX) * innerEdgeNormX + (y - scaleEdgeMidY) * innerEdgeNormY;
-          float dx = innerD * innerEdgeNormX;
-          float dy = innerD * innerEdgeNormY;
+          float dx, dy;
+          if (edgeDragMode == EDGE_DRAG_RAIL) {
+            // Slide both endpoints along their shared rail direction
+            float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
+            dx = railD * edgeRailX;
+            dy = railD * edgeRailY;
+          } else {
+            // PERP: project onto the inner edge's normal (existing behavior)
+            float innerD = (x - scaleEdgeMidX) * innerEdgeNormX + (y - scaleEdgeMidY) * innerEdgeNormY;
+            dx = innerD * innerEdgeNormX;
+            dy = innerD * innerEdgeNormY;
+          }
           if (activeScaleEdgeId >= 100 && activeScaleEdgeId < 200) {
             int i = activeScaleEdgeId - 100;
             if (i < topInserted.size()) {
@@ -3661,6 +3790,18 @@ public class TrapezoidSelectionView extends View {
           cancelAdjustIdle();
           try { getParent().requestDisallowInterceptTouchEvent(true); } catch (Throwable ignore) {}
           updateSystemGestureExclusion();
+          // Direction-detection: lock to PERP or RAIL once threshold exceeded.
+          if (edgeDragMode == EDGE_DRAG_UNKNOWN) {
+            float thresh = EDGE_DIR_THRESHOLD_DP * getResources().getDisplayMetrics().density;
+            float ddx = x - edgeDragDownX, ddy = y - edgeDragDownY;
+            if (ddx * ddx + ddy * ddy >= thresh * thresh) {
+              float dotRail = ddx * edgeRailX + ddy * edgeRailY;
+              float dotPerp = ddx * (-edgeRailY) + ddy * edgeRailX;
+              edgeDragMode = (Math.abs(dotRail) >= Math.abs(dotPerp)) ? EDGE_DRAG_RAIL : EDGE_DRAG_PERP;
+              invalidate();
+            }
+          }
+          if (edgeDragMode == EDGE_DRAG_UNKNOWN) return true; // still deciding
           int ssw = getWidth(), ssh = getHeight();
           if (ssw > 0 && ssh > 0) {
             int edge = activeSubSegEdge;
@@ -3668,31 +3809,55 @@ public class TrapezoidSelectionView extends View {
             List<float[]> ins = insertedListForEdge(edge);
             int N = ins.size();
             boolean rev = (edge == 2 || edge == 3);
-            // Rigid-body translation: project finger displacement onto sub-segment's own normal,
-            // then move BOTH endpoints by the same vector so slope and length are preserved.
-            float ssD = (x - subSegAnchorMidX) * subSegNormX + (y - subSegAnchorMidY) * subSegNormY;
-            float newAx = subSegAnchorAx + ssD * subSegNormX;
-            float newAy = subSegAnchorAy + ssD * subSegNormY;
-            float newBx = subSegAnchorBx + ssD * subSegNormX;
-            float newBy = subSegAnchorBy + ssD * subSegNormY;
-            // Update start endpoint (pts[seg]): corner or inserted vertex.
-            if (seg == 0) {
-              updateCorner(edge, newAx, newAy);
-            } else {
-              int i = rev ? (N - seg) : (seg - 1);
-              if (i >= 0 && i < ins.size()) {
-                ins.get(i)[0] = Math.max(0f, Math.min(1f, newAx / ssw));
-                ins.get(i)[1] = Math.max(0f, Math.min(1f, newAy / ssh));
+            if (edgeDragMode == EDGE_DRAG_RAIL) {
+              // Slide each endpoint along its own edge rail direction.
+              float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
+              float newAx = subSegAnchorAx + railD * subSegRailAX;
+              float newAy = subSegAnchorAy + railD * subSegRailAY;
+              float newBx = subSegAnchorBx + railD * subSegRailBX;
+              float newBy = subSegAnchorBy + railD * subSegRailBY;
+              if (seg == 0) {
+                updateCorner(edge, newAx, newAy);
+              } else {
+                int i = rev ? (N - seg) : (seg - 1);
+                if (i >= 0 && i < ins.size()) {
+                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newAx / ssw));
+                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newAy / ssh));
+                }
               }
-            }
-            // Update end endpoint (pts[seg+1]): corner or inserted vertex.
-            if (seg == N) {
-              updateCorner((edge + 1) % 4, newBx, newBy);
+              if (seg == N) {
+                updateCorner((edge + 1) % 4, newBx, newBy);
+              } else {
+                int i = rev ? (N - 1 - seg) : seg;
+                if (i >= 0 && i < ins.size()) {
+                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newBx / ssw));
+                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newBy / ssh));
+                }
+              }
             } else {
-              int i = rev ? (N - 1 - seg) : seg;
-              if (i >= 0 && i < ins.size()) {
-                ins.get(i)[0] = Math.max(0f, Math.min(1f, newBx / ssw));
-                ins.get(i)[1] = Math.max(0f, Math.min(1f, newBy / ssh));
+              // PERP: rigid-body translation along sub-segment's own normal (existing behavior).
+              float ssD = (x - subSegAnchorMidX) * subSegNormX + (y - subSegAnchorMidY) * subSegNormY;
+              float newAx = subSegAnchorAx + ssD * subSegNormX;
+              float newAy = subSegAnchorAy + ssD * subSegNormY;
+              float newBx = subSegAnchorBx + ssD * subSegNormX;
+              float newBy = subSegAnchorBy + ssD * subSegNormY;
+              if (seg == 0) {
+                updateCorner(edge, newAx, newAy);
+              } else {
+                int i = rev ? (N - seg) : (seg - 1);
+                if (i >= 0 && i < ins.size()) {
+                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newAx / ssw));
+                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newAy / ssh));
+                }
+              }
+              if (seg == N) {
+                updateCorner((edge + 1) % 4, newBx, newBy);
+              } else {
+                int i = rev ? (N - 1 - seg) : seg;
+                if (i >= 0 && i < ins.size()) {
+                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newBx / ssw));
+                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newBy / ssh));
+                }
               }
             }
             firePolygonChanged();
@@ -3785,6 +3950,10 @@ public class TrapezoidSelectionView extends View {
           // Best-effort; failure is non-critical
         }
         isDraggingWithMagnifier = false;
+        // Push history before clearing active state so the snapshot includes the final position.
+        boolean wasInteracting = activeCornerIndex != -1 || activeEdgeIndex != -1
+            || activeInsertedVertexId != -1 || activeScaleEdgeId != -1 || activeSubSegEdge != -1;
+        if (wasInteracting) pushHistoryEntry();
         activeCornerIndex = -1;
         // Reset edge-drag state
         activeEdgeIndex = -1;
@@ -3794,6 +3963,8 @@ public class TrapezoidSelectionView extends View {
         activeScaleEdgeId = -1;
         // Reset outer sub-segment midpoint drag state
         activeSubSegEdge = -1;
+        // Reset direction-detection state
+        edgeDragMode = EDGE_DRAG_UNKNOWN;
         // Reset implicit Pan state and snap residual zoom on lift.
         if (isPanning) {
           isPanning = false;

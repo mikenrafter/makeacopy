@@ -427,6 +427,7 @@ public class TrapezoidSelectionView extends View {
   @Nullable private View magnifierSourceView;
   @Nullable private Matrix overlayToSource; // inverse from imageToOverlay matrix
   @Nullable private Magnifier magnifier;
+  @Nullable private Magnifier magnifier2; // second loupe for edge endpoint B
   private final boolean magnifierEnabled = true;
   private final float magnifierZoom = 2.5f; // 2.0..4.0
   private int magnifierSizePx = 0;
@@ -515,6 +516,8 @@ public class TrapezoidSelectionView extends View {
 
   /** Locked edge length captured at ACTION_DOWN; -1 when no lock is active. */
   private float lockedEdgeLength = -1f;
+  /** Snapshot of the locked-edge neighbor's position at ACTION_DOWN (may be an inserted vertex). */
+  private float lockedNeighborX, lockedNeighborY;
 
   /**
    * Inserted vertices on the top outer edge, relative coords, sorted left-to-right. Max 2 entries;
@@ -680,8 +683,19 @@ public class TrapezoidSelectionView extends View {
     for (float[] p : state.rightInserted) rightInserted.add(new float[] {p[0], p[1]});
     for (float[] p : state.leftInserted) leftInserted.add(new float[] {p[0], p[1]});
     columnSplitIndices.addAll(state.columnSplitIndices);
+    // Sync the absolute corners[] PointF array from the restored relativeCorners so onDraw
+    // reflects the new positions immediately (corners[] is what the draw path uses).
+    int w = getWidth(), h = getHeight();
+    if (w > 0 && h > 0 && corners != null && relativeCorners != null) {
+      for (int i = 0; i < Math.min(corners.length, relativeCorners.length); i++) {
+        PointF abs = relativeToAbsolute(relativeCorners[i][0], relativeCorners[i][1], w, h);
+        corners[i].x = abs.x;
+        corners[i].y = abs.y;
+      }
+    }
     suppressInitOnce = true;
     userHasEdited = true;
+    post(this::notifyCornersChanged);
     invalidate();
   }
 
@@ -2474,15 +2488,15 @@ public class TrapezoidSelectionView extends View {
   @Override
   protected void onSizeChanged(int w, int h, int oldw, int oldh) {
     super.onSizeChanged(w, h, oldw, oldh);
-    // Invalidate magnifier on size/orientation change (rebuild lazily on next drag)
+    // Invalidate magnifiers on size/orientation change (rebuild lazily on next drag)
     if (magnifier != null) {
-      try {
-        magnifier.dismiss();
-      } catch (Throwable ignore) {
-        // Best-effort; failure is non-critical
-      }
+      try { magnifier.dismiss(); } catch (Throwable ignore) {}
     }
     magnifier = null;
+    if (magnifier2 != null) {
+      try { magnifier2.dismiss(); } catch (Throwable ignore) {}
+    }
+    magnifier2 = null;
     // Update system gesture exclusion rects for new size
     updateSystemGestureExclusion();
 
@@ -2597,12 +2611,12 @@ public class TrapezoidSelectionView extends View {
     }
     requestedInitSeq++;
     if (magnifier != null) {
-      try {
-        magnifier.dismiss();
-      } catch (Throwable ignore) {
-        // Best-effort; failure is non-critical
-      }
+      try { magnifier.dismiss(); } catch (Throwable ignore) {}
       magnifier = null;
+    }
+    if (magnifier2 != null) {
+      try { magnifier2.dismiss(); } catch (Throwable ignore) {}
+      magnifier2 = null;
     }
     magnifierSourceView = null;
     overlayToSource = null;
@@ -2686,9 +2700,11 @@ public class TrapezoidSelectionView extends View {
 
     // Guide line: show locked drag direction once edgeDragMode is determined.
     if (edgeDragMode != EDGE_DRAG_UNKNOWN && edgeGuideLinePaint != null
-        && (activeScaleEdgeId >= 100 || activeSubSegEdge >= 0)) {
+        && (activeEdgeIndex != -1 || activeScaleEdgeId >= 100 || activeSubSegEdge >= 0)) {
       float midX, midY, dirX, dirY;
-      if (activeScaleEdgeId >= 100) {
+      if (activeEdgeIndex != -1) {
+        midX = edgeAnchorMidX; midY = edgeAnchorMidY;
+      } else if (activeScaleEdgeId >= 100) {
         midX = scaleEdgeMidX; midY = scaleEdgeMidY;
       } else {
         midX = subSegAnchorMidX; midY = subSegAnchorMidY;
@@ -3278,13 +3294,16 @@ public class TrapezoidSelectionView extends View {
               parallelAnchorYs[i] = corners[i].y;
             }
           }
-          // Edge-length lock: capture the length of the adjacent edge at touch-down
+          // Edge-length lock: capture the length of the adjacent sub-segment at touch-down.
+          // Considers the nearest inserted vertex so split edges are also constrained.
           lockedEdgeLength = -1f;
           if (edgeLengthLockMode != EdgeLengthLockMode.NONE) {
-            int neighbor = getLockedEdgeNeighbor(activeCornerIndex, edgeLengthLockMode);
-            if (neighbor >= 0) {
-              float ldx = corners[activeCornerIndex].x - corners[neighbor].x;
-              float ldy = corners[activeCornerIndex].y - corners[neighbor].y;
+            PointF nbPt = getLockedNeighborPoint(activeCornerIndex, edgeLengthLockMode);
+            if (nbPt != null) {
+              lockedNeighborX = nbPt.x;
+              lockedNeighborY = nbPt.y;
+              float ldx = corners[activeCornerIndex].x - nbPt.x;
+              float ldy = corners[activeCornerIndex].y - nbPt.y;
               lockedEdgeLength = (float) Math.sqrt(ldx * ldx + ldy * ldy);
             }
           }
@@ -3378,6 +3397,12 @@ public class TrapezoidSelectionView extends View {
             float[] n = CropEdgeGeometry.outwardUnitNormal(edgeAnchorXs, edgeAnchorYs, edgeIdx);
             edgeAnchorNx = n[0];
             edgeAnchorNy = n[1];
+            // Direction detection: rail = tangent of edge (perpendicular to outward normal)
+            edgeDragMode = EDGE_DRAG_UNKNOWN;
+            edgeDragDownX = x;
+            edgeDragDownY = y;
+            edgeRailX = -edgeAnchorNy;
+            edgeRailY =  edgeAnchorNx;
             updateSystemGestureExclusion();
             notifyDragStateChanged(true);
             // A11y: announce edge-drag start so TalkBack users get audible feedback.
@@ -3423,8 +3448,9 @@ public class TrapezoidSelectionView extends View {
             edgeDragMode = EDGE_DRAG_UNKNOWN;
             edgeDragDownX = x;
             edgeDragDownY = y;
-            edgeRailX = -innerEdgeNormX;
-            edgeRailY = -innerEdgeNormY;
+            // Rail = tangent of inner edge (perpendicular to its normal)
+            edgeRailX = -innerEdgeNormY;
+            edgeRailY =  innerEdgeNormX;
             invalidate();
             return true;
           }
@@ -3566,17 +3592,14 @@ public class TrapezoidSelectionView extends View {
           ty = snapped[1];
 
           // Edge-length lock: constrain dragged corner to an arc of radius lockedEdgeLength
-          // around the fixed neighbor corner.
+          // around the neighbor endpoint (may be an inserted vertex, not just a corner).
           if (lockedEdgeLength > 0f) {
-            int neighbor = getLockedEdgeNeighbor(activeCornerIndex, edgeLengthLockMode);
-            if (neighbor >= 0) {
-              float ax = corners[neighbor].x, ay = corners[neighbor].y;
-              float ddx = tx - ax, ddy = ty - ay;
-              float d = (float) Math.hypot(ddx, ddy);
-              if (d > 1e-3f) {
-                tx = ax + ddx / d * lockedEdgeLength;
-                ty = ay + ddy / d * lockedEdgeLength;
-              }
+            float ax = lockedNeighborX, ay = lockedNeighborY;
+            float ddx = tx - ax, ddy = ty - ay;
+            float d = (float) Math.hypot(ddx, ddy);
+            if (d > 1e-3f) {
+              tx = ax + ddx / d * lockedEdgeLength;
+              ty = ay + ddy / d * lockedEdgeLength;
             }
           }
 
@@ -3648,8 +3671,7 @@ public class TrapezoidSelectionView extends View {
           return true;
         }
 
-        // Edge drag (parallel translation): apply only the orthogonal
-        // component of the finger motion to both endpoints of the active edge.
+        // Edge drag: direction-detect then either RAIL (shear along edge) or PERP (translate).
         if (activeEdgeIndex != -1) {
           isUserAdjusting = true;
           cancelAdjustIdle();
@@ -3660,44 +3682,66 @@ public class TrapezoidSelectionView extends View {
           }
           updateSystemGestureExclusion();
 
-          boolean mirrorOpposite = (angleSnapMode == AngleSnapMode.PARALLELOGRAM);
-          CropEdgeGeometry.EdgeTranslation res =
-              CropEdgeGeometry.applyEdgeTranslation(
-                  edgeAnchorXs,
-                  edgeAnchorYs,
-                  activeEdgeIndex,
-                  edgeAnchorMidX,
-                  edgeAnchorMidY,
-                  edgeAnchorNx,
-                  edgeAnchorNy,
-                  x,
-                  y,
-                  mirrorOpposite);
-          if (res.applied) {
-            // Update endpoints via updateCorner so absolute, relative, and
-            // gesture-exclusion state stay in sync. In parallelogram mode all 4 corners move.
-            if (mirrorOpposite) {
-              for (int i = 0; i < 4; i++) {
-                updateCorner(i, res.xs[i], res.ys[i]);
-              }
-            } else {
-              int a = activeEdgeIndex;
-              int b = (activeEdgeIndex + 1) % 4;
-              updateCorner(a, res.xs[a], res.ys[a]);
-              updateCorner(b, res.xs[b], res.ys[b]);
+          // Direction detection: lock once threshold exceeded.
+          if (edgeDragMode == EDGE_DRAG_UNKNOWN) {
+            float thresh = EDGE_DIR_THRESHOLD_DP * getResources().getDisplayMetrics().density;
+            float ddx = x - edgeDragDownX, ddy = y - edgeDragDownY;
+            if (ddx * ddx + ddy * ddy >= thresh * thresh) {
+              float dotRail = ddx * edgeRailX + ddy * edgeRailY;
+              float dotPerp = ddx * (-edgeRailY) + ddy * edgeRailX;
+              edgeDragMode = (Math.abs(dotRail) >= Math.abs(dotPerp)) ? EDGE_DRAG_RAIL : EDGE_DRAG_PERP;
+              invalidate();
             }
           }
-          if (debugLogsEnabled) {
-            Log.d(
-                TAG,
-                "MOVE edge="
-                    + activeEdgeIndex
-                    + ", applied="
-                    + res.applied
-                    + ", dxOrth="
-                    + res.dxOrth
-                    + ", dyOrth="
-                    + res.dyOrth);
+          if (edgeDragMode == EDGE_DRAG_UNKNOWN) { invalidate(); return true; }
+
+          int ea = activeEdgeIndex, eb = (activeEdgeIndex + 1) % 4;
+          if (edgeDragMode == EDGE_DRAG_RAIL) {
+            // Slide both corners along the edge tangent (shear).
+            float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
+            updateCorner(ea, edgeAnchorXs[ea] + railD * edgeRailX, edgeAnchorYs[ea] + railD * edgeRailY);
+            updateCorner(eb, edgeAnchorXs[eb] + railD * edgeRailX, edgeAnchorYs[eb] + railD * edgeRailY);
+          } else {
+            boolean mirrorOpposite = (angleSnapMode == AngleSnapMode.PARALLELOGRAM);
+            CropEdgeGeometry.EdgeTranslation res =
+                CropEdgeGeometry.applyEdgeTranslation(
+                    edgeAnchorXs,
+                    edgeAnchorYs,
+                    activeEdgeIndex,
+                    edgeAnchorMidX,
+                    edgeAnchorMidY,
+                    edgeAnchorNx,
+                    edgeAnchorNy,
+                    x,
+                    y,
+                    mirrorOpposite);
+            if (res.applied) {
+              if (mirrorOpposite) {
+                for (int i = 0; i < 4; i++) updateCorner(i, res.xs[i], res.ys[i]);
+              } else {
+                updateCorner(ea, res.xs[ea], res.ys[ea]);
+                updateCorner(eb, res.xs[eb], res.ys[eb]);
+              }
+            }
+            if (debugLogsEnabled) {
+              Log.d(TAG, "MOVE edge=" + activeEdgeIndex + ", applied=" + res.applied
+                  + ", dxOrth=" + res.dxOrth + ", dyOrth=" + res.dyOrth);
+            }
+          }
+          // Show magnifiers at the two corner handles being dragged.
+          ensureMagnifier();
+          ensureMagnifier2();
+          if (magnifier != null) {
+            float[] pa = {corners[ea].x, corners[ea].y};
+            viewMatrix.mapPoints(pa);
+            PointF srcA = toSourceCoords(pa[0], pa[1]);
+            try { magnifier.show(srcA.x, srcA.y); } catch (Throwable ignore) {}
+          }
+          if (magnifier2 != null) {
+            float[] pb = {corners[eb].x, corners[eb].y};
+            viewMatrix.mapPoints(pb);
+            PointF srcB = toSourceCoords(pb[0], pb[1]);
+            try { magnifier2.show(srcB.x, srcB.y); } catch (Throwable ignore) {}
           }
           invalidate();
           return true;
@@ -3725,6 +3769,14 @@ public class TrapezoidSelectionView extends View {
             } else if (id >= 400) {
               int j = id - 400;
               if (j < leftInserted.size()) { leftInserted.get(j)[0] = relX; leftInserted.get(j)[1] = relY; }
+            }
+            // Show magnifier at the vertex's current position.
+            ensureMagnifier();
+            if (magnifier != null) {
+              float[] pv = {x, y};
+              viewMatrix.mapPoints(pv);
+              PointF srcV = toSourceCoords(pv[0], pv[1]);
+              try { magnifier.show(srcV.x, srcV.y); } catch (Throwable ignore) {}
             }
           }
           firePolygonChanged();
@@ -3779,6 +3831,21 @@ public class TrapezoidSelectionView extends View {
               leftInserted.get(j)[0]  = Math.max(0f, Math.min(1f, (scaleEdgeBx + dx) / imw));
               leftInserted.get(j)[1]  = Math.max(0f, Math.min(1f, (scaleEdgeBy + dy) / imh));
             }
+          }
+          // Show magnifiers at both endpoints of the inner edge being moved.
+          ensureMagnifier();
+          ensureMagnifier2();
+          if (magnifier != null) {
+            float[] pa = {scaleEdgeAx + dx, scaleEdgeAy + dy};
+            viewMatrix.mapPoints(pa);
+            PointF srcA = toSourceCoords(pa[0], pa[1]);
+            try { magnifier.show(srcA.x, srcA.y); } catch (Throwable ignore) {}
+          }
+          if (magnifier2 != null) {
+            float[] pb = {scaleEdgeBx + dx, scaleEdgeBy + dy};
+            viewMatrix.mapPoints(pb);
+            PointF srcB = toSourceCoords(pb[0], pb[1]);
+            try { magnifier2.show(srcB.x, srcB.y); } catch (Throwable ignore) {}
           }
           invalidate();
           return true;
@@ -3861,6 +3928,31 @@ public class TrapezoidSelectionView extends View {
               }
             }
             firePolygonChanged();
+            // Show magnifiers at the two endpoints of the sub-segment.
+            float curAx, curAy, curBx, curBy;
+            if (edgeDragMode == EDGE_DRAG_RAIL) {
+              float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
+              curAx = subSegAnchorAx + railD * subSegRailAX; curAy = subSegAnchorAy + railD * subSegRailAY;
+              curBx = subSegAnchorBx + railD * subSegRailBX; curBy = subSegAnchorBy + railD * subSegRailBY;
+            } else {
+              float ssD = (x - subSegAnchorMidX) * subSegNormX + (y - subSegAnchorMidY) * subSegNormY;
+              curAx = subSegAnchorAx + ssD * subSegNormX; curAy = subSegAnchorAy + ssD * subSegNormY;
+              curBx = subSegAnchorBx + ssD * subSegNormX; curBy = subSegAnchorBy + ssD * subSegNormY;
+            }
+            ensureMagnifier();
+            ensureMagnifier2();
+            if (magnifier != null) {
+              float[] pa = {curAx, curAy};
+              viewMatrix.mapPoints(pa);
+              PointF srcA = toSourceCoords(pa[0], pa[1]);
+              try { magnifier.show(srcA.x, srcA.y); } catch (Throwable ignore) {}
+            }
+            if (magnifier2 != null) {
+              float[] pb = {curBx, curBy};
+              viewMatrix.mapPoints(pb);
+              PointF srcB = toSourceCoords(pb[0], pb[1]);
+              try { magnifier2.show(srcB.x, srcB.y); } catch (Throwable ignore) {}
+            }
             invalidate();
           }
           return true;
@@ -3935,13 +4027,16 @@ public class TrapezoidSelectionView extends View {
                   + corners[activeCornerIndex].y
                   + ")");
         }
-        // Dismiss magnifier if shown
+        // Dismiss magnifiers if shown
         if (magnifier != null && isDraggingWithMagnifier) {
           try {
             magnifier.dismiss();
           } catch (Throwable t) {
             Log.w(TAG, "magnifier.dismiss failed: " + t.getMessage());
           }
+        }
+        if (magnifier2 != null) {
+          try { magnifier2.dismiss(); } catch (Throwable ignore) {}
         }
         // Allow parents to intercept again and shrink gesture exclusion back to normal
         try {
@@ -4637,6 +4732,23 @@ public class TrapezoidSelectionView extends View {
       } catch (Throwable t) {
         Log.w(TAG, "Failed to create Magnifier: " + t.getMessage());
         magnifier = null;
+      }
+    }
+  }
+
+  private void ensureMagnifier2() {
+    if (magnifier2 == null && magnifierSourceView != null && magnifierEnabled) {
+      try {
+        // Offset to the right so the two loupes don't overlap.
+        Magnifier.Builder builder =
+            new Magnifier.Builder(magnifierSourceView)
+                .setInitialZoom(magnifierZoom)
+                .setSize(magnifierSizePx, magnifierSizePx)
+                .setDefaultSourceToMagnifierOffset(magnifierSizePx + 8, -(int) (magnifierSizePx * 0.75f));
+        magnifier2 = builder.build();
+      } catch (Throwable t) {
+        Log.w(TAG, "Failed to create Magnifier2: " + t.getMessage());
+        magnifier2 = null;
       }
     }
   }
@@ -5504,6 +5616,68 @@ public class TrapezoidSelectionView extends View {
    *   <li>LOCK_VERTICAL: TL(0)↔BL(3), TR(1)↔BR(2), BR(2)↔TR(1), BL(3)↔TL(0)
    * </ul>
    */
+  /**
+   * Returns the nearest endpoint on the locked edge for a given corner, considering inserted
+   * vertices. LOCK_HORIZONTAL considers the top (0→1) and bottom (2→3) edges; LOCK_VERTICAL
+   * considers the right (1→2) and left (3→0) edges. If the edge has been split, the nearest
+   * inserted vertex replaces the opposite outer corner as the lock anchor.
+   */
+  @Nullable
+  private PointF getLockedNeighborPoint(int cornerIndex, EdgeLengthLockMode mode) {
+    int w = getWidth(), h = getHeight();
+    if (w <= 0 || h <= 0) return null;
+    if (mode == EdgeLengthLockMode.LOCK_HORIZONTAL) {
+      switch (cornerIndex) {
+        case 0: // TL → nearest on top edge = topInserted[0] or TR
+          if (!topInserted.isEmpty())
+            return relativeToAbsolute(topInserted.get(0)[0], topInserted.get(0)[1], w, h);
+          return new PointF(corners[1].x, corners[1].y);
+        case 1: // TR → nearest on top edge = topInserted[last] or TL
+          if (!topInserted.isEmpty()) {
+            float[] p = topInserted.get(topInserted.size() - 1);
+            return relativeToAbsolute(p[0], p[1], w, h);
+          }
+          return new PointF(corners[0].x, corners[0].y);
+        case 2: // BR → nearest on bottom edge = bottomInserted[last] or BL
+          if (!bottomInserted.isEmpty()) {
+            float[] p = bottomInserted.get(bottomInserted.size() - 1);
+            return relativeToAbsolute(p[0], p[1], w, h);
+          }
+          return new PointF(corners[3].x, corners[3].y);
+        case 3: // BL → nearest on bottom edge = bottomInserted[0] or BR
+          if (!bottomInserted.isEmpty())
+            return relativeToAbsolute(bottomInserted.get(0)[0], bottomInserted.get(0)[1], w, h);
+          return new PointF(corners[2].x, corners[2].y);
+        default: return null;
+      }
+    } else if (mode == EdgeLengthLockMode.LOCK_VERTICAL) {
+      switch (cornerIndex) {
+        case 0: // TL → nearest on left edge = leftInserted[0] or BL
+          if (!leftInserted.isEmpty())
+            return relativeToAbsolute(leftInserted.get(0)[0], leftInserted.get(0)[1], w, h);
+          return new PointF(corners[3].x, corners[3].y);
+        case 1: // TR → nearest on right edge = rightInserted[0] or BR
+          if (!rightInserted.isEmpty())
+            return relativeToAbsolute(rightInserted.get(0)[0], rightInserted.get(0)[1], w, h);
+          return new PointF(corners[2].x, corners[2].y);
+        case 2: // BR → nearest on right edge = rightInserted[last] or TR
+          if (!rightInserted.isEmpty()) {
+            float[] p = rightInserted.get(rightInserted.size() - 1);
+            return relativeToAbsolute(p[0], p[1], w, h);
+          }
+          return new PointF(corners[1].x, corners[1].y);
+        case 3: // BL → nearest on left edge = leftInserted[last] or TL
+          if (!leftInserted.isEmpty()) {
+            float[] p = leftInserted.get(leftInserted.size() - 1);
+            return relativeToAbsolute(p[0], p[1], w, h);
+          }
+          return new PointF(corners[0].x, corners[0].y);
+        default: return null;
+      }
+    }
+    return null;
+  }
+
   private static int getLockedEdgeNeighbor(int cornerIndex, EdgeLengthLockMode mode) {
     if (mode == EdgeLengthLockMode.LOCK_HORIZONTAL) {
       switch (cornerIndex) {

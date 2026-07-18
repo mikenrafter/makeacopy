@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MakeACopy</string>
+    <string name="app_name">MakeACopy-profilesalpha</string>
 
     <string name="tip_text_mode_editing">Modo texto: Los saltos de línea y la puntuación se normalizan actualmente a
         espacios. Si se introducen menos palabras de las reconocidas, las palabras OCR restantes permanecen sin cambios.

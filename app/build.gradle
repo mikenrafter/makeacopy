@@ -124,6 +124,7 @@ android {
     buildTypes {
         debug {
             enableUnitTestCoverage = true
+            applicationIdSuffix ".profilesalpha"
         }
         release {
             minifyEnabled = true

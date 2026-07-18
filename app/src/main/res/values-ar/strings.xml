@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MakeACopy</string>
+    <string name="app_name">MakeACopy-profilesalpha</string>
 
     <!-- OCR Review: Text mode editor tooltip documenting current behavior -->
     <string name="tip_text_mode_editing">وضع النص: يتم حاليًا تحويل فواصل الأسطر وعلامات الترقيم إلى مسافات. إذا أُدخلت

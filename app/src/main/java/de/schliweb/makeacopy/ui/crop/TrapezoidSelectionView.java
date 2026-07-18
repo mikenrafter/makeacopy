@@ -3772,16 +3772,76 @@ public class TrapezoidSelectionView extends View {
             int id = activeInsertedVertexId;
             if (id >= 100 && id < 200) {
               int i = id - 100;
-              if (i < topInserted.size()) { topInserted.get(i)[0] = relX; topInserted.get(i)[1] = relY; }
+              if (i < topInserted.size()) {
+                float[] drg = topInserted.get(i);
+                drg[0] = relX; drg[1] = relY;
+                if (edgeLengthLockMode == EdgeLengthLockMode.LOCK_HORIZONTAL && corners != null)
+                  clampToLineSeg(drg, corners[0], corners[1], ivw, ivh);
+                if (angleSnapMode != AngleSnapMode.FREE && i < bottomInserted.size() && corners != null) {
+                  float sdx, sdy;
+                  if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+                    sdx = corners[3].x - corners[0].x; sdy = corners[3].y - corners[0].y;
+                  } else { // RIGHT_ANGLE: perpendicular to top edge
+                    float ex = corners[1].x - corners[0].x, ey = corners[1].y - corners[0].y;
+                    sdx = -ey; sdy = ex;
+                  }
+                  adjustPairedInnerVertex(drg, bottomInserted.get(i), sdx, sdy, ivw, ivh);
+                }
+              }
             } else if (id >= 200 && id < 300) {
               int i = id - 200;
-              if (i < bottomInserted.size()) { bottomInserted.get(i)[0] = relX; bottomInserted.get(i)[1] = relY; }
+              if (i < bottomInserted.size()) {
+                float[] drg = bottomInserted.get(i);
+                drg[0] = relX; drg[1] = relY;
+                if (edgeLengthLockMode == EdgeLengthLockMode.LOCK_HORIZONTAL && corners != null)
+                  clampToLineSeg(drg, corners[3], corners[2], ivw, ivh);
+                if (angleSnapMode != AngleSnapMode.FREE && i < topInserted.size() && corners != null) {
+                  float sdx, sdy;
+                  if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+                    sdx = corners[3].x - corners[0].x; sdy = corners[3].y - corners[0].y;
+                  } else {
+                    float ex = corners[1].x - corners[0].x, ey = corners[1].y - corners[0].y;
+                    sdx = -ey; sdy = ex;
+                  }
+                  adjustPairedInnerVertex(drg, topInserted.get(i), sdx, sdy, ivw, ivh);
+                }
+              }
             } else if (id >= 300 && id < 400) {
               int j = id - 300;
-              if (j < rightInserted.size()) { rightInserted.get(j)[0] = relX; rightInserted.get(j)[1] = relY; }
+              if (j < rightInserted.size()) {
+                float[] drg = rightInserted.get(j);
+                drg[0] = relX; drg[1] = relY;
+                if (edgeLengthLockMode == EdgeLengthLockMode.LOCK_VERTICAL && corners != null)
+                  clampToLineSeg(drg, corners[1], corners[2], ivw, ivh);
+                if (angleSnapMode != AngleSnapMode.FREE && j < leftInserted.size() && corners != null) {
+                  float sdx, sdy;
+                  if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+                    sdx = corners[1].x - corners[0].x; sdy = corners[1].y - corners[0].y;
+                  } else { // RIGHT_ANGLE: perpendicular to right edge
+                    float ex = corners[2].x - corners[1].x, ey = corners[2].y - corners[1].y;
+                    sdx = -ey; sdy = ex;
+                  }
+                  adjustPairedInnerVertex(drg, leftInserted.get(j), sdx, sdy, ivw, ivh);
+                }
+              }
             } else if (id >= 400) {
               int j = id - 400;
-              if (j < leftInserted.size()) { leftInserted.get(j)[0] = relX; leftInserted.get(j)[1] = relY; }
+              if (j < leftInserted.size()) {
+                float[] drg = leftInserted.get(j);
+                drg[0] = relX; drg[1] = relY;
+                if (edgeLengthLockMode == EdgeLengthLockMode.LOCK_VERTICAL && corners != null)
+                  clampToLineSeg(drg, corners[0], corners[3], ivw, ivh);
+                if (angleSnapMode != AngleSnapMode.FREE && j < rightInserted.size() && corners != null) {
+                  float sdx, sdy;
+                  if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+                    sdx = corners[1].x - corners[0].x; sdy = corners[1].y - corners[0].y;
+                  } else {
+                    float ex = corners[2].x - corners[1].x, ey = corners[2].y - corners[1].y;
+                    sdx = -ey; sdy = ex;
+                  }
+                  adjustPairedInnerVertex(drg, rightInserted.get(j), sdx, sdy, ivw, ivh);
+                }
+              }
             }
             // Show magnifier at the vertex's current position.
             ensureMagnifier();
@@ -3920,12 +3980,34 @@ public class TrapezoidSelectionView extends View {
             int N = ins.size();
             boolean rev = (edge == 2 || edge == 3);
             if (edgeDragMode == EDGE_DRAG_RAIL) {
-              // Slide each endpoint along its own edge rail direction.
+              // RAIL = drag along the sub-segment's tangent direction.
+              // edgeRailX/Y is the NEGATIVE tangent (set as -subSegNormY, subSegNormX where
+              // the normal itself was computed from the sub-segment's A→B vector). So the actual
+              // tangent is (-edgeRailX, -edgeRailY), and the rail projection is:
+              //   railD = drag · edgeRail = -(drag · tangent)
+              //
+              // For scale (endpoints fan out symmetrically around their anchors along the tangent):
+              //   A moves in +edgeRail direction by scaledD → retreats along tangent
+              //   B moves in -edgeRail direction by scaledD → advances along tangent
+              //
+              // Scale-up direction follows the slope of the tangent (-edgeRailX, -edgeRailY):
+              //   |slope| < 0.5 → nearly horizontal → right = expand
+              //   |slope| >= 0.5 → more vertical → upward (−Y) = expand
               float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
-              float newAx = subSegAnchorAx + railD * subSegRailAX;
-              float newAy = subSegAnchorAy + railD * subSegRailAY;
-              float newBx = subSegAnchorBx + railD * subSegRailBX;
-              float newBy = subSegAnchorBy + railD * subSegRailBY;
+              float tx = -edgeRailX, ty = -edgeRailY; // actual tangent direction
+              float slope = (Math.abs(tx) > 1e-4f) ? ty / tx : Float.MAX_VALUE;
+              float scaleSign;
+              if (slope < 0.5f && slope > -0.5f) {
+                scaleSign = tx > 0 ? 1f : -1f;
+              } else {
+                scaleSign = ty < 0 ? 1f : -1f;
+              }
+              float scaledD = scaleSign * (-railD); // tanD = -railD
+              // A retreats (positive edgeRail direction), B advances (negative edgeRail direction).
+              float newAx = subSegAnchorAx + scaledD * edgeRailX;
+              float newAy = subSegAnchorAy + scaledD * edgeRailY;
+              float newBx = subSegAnchorBx - scaledD * edgeRailX;
+              float newBy = subSegAnchorBy - scaledD * edgeRailY;
               if (seg == 0) {
                 updateCorner(edge, newAx, newAy);
               } else {
@@ -3974,9 +4056,14 @@ public class TrapezoidSelectionView extends View {
             // Show magnifiers at the two endpoints of the sub-segment.
             float curAx, curAy, curBx, curBy;
             if (edgeDragMode == EDGE_DRAG_RAIL) {
+              // Mirror the scale formula from the movement block above.
               float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
-              curAx = subSegAnchorAx + railD * subSegRailAX; curAy = subSegAnchorAy + railD * subSegRailAY;
-              curBx = subSegAnchorBx + railD * subSegRailBX; curBy = subSegAnchorBy + railD * subSegRailBY;
+              float tx = -edgeRailX, ty = -edgeRailY;
+              float slope = (Math.abs(tx) > 1e-4f) ? ty / tx : Float.MAX_VALUE;
+              float scaleSign = (slope < 0.5f && slope > -0.5f) ? (tx > 0 ? 1f : -1f) : (ty < 0 ? 1f : -1f);
+              float scaledD = scaleSign * (-railD);
+              curAx = subSegAnchorAx + scaledD * edgeRailX; curAy = subSegAnchorAy + scaledD * edgeRailY;
+              curBx = subSegAnchorBx - scaledD * edgeRailX; curBy = subSegAnchorBy - scaledD * edgeRailY;
             } else {
               float ssD = (x - subSegAnchorMidX) * subSegNormX + (y - subSegAnchorMidY) * subSegNormY;
               curAx = subSegAnchorAx + ssD * subSegNormX; curAy = subSegAnchorAy + ssD * subSegNormY;
@@ -5740,5 +5827,35 @@ public class TrapezoidSelectionView extends View {
       }
     }
     return -1;
+  }
+
+  // Project a relative-coordinate vertex onto the line segment A→B so the vertex stays
+  // on the outer edge. Used when EdgeLengthLockMode constrains inserted vertex dragging.
+  private void clampToLineSeg(float[] rel, PointF a, PointF b, int vw, int vh) {
+    float ax = a.x, ay = a.y, bx = b.x, by = b.y;
+    float ex = bx - ax, ey = by - ay;
+    float len2 = ex * ex + ey * ey;
+    if (len2 < 1e-6f) return;
+    float px = rel[0] * vw, py = rel[1] * vh;
+    float t = Math.max(0f, Math.min(1f, ((px - ax) * ex + (py - ay) * ey) / len2));
+    rel[0] = Math.max(0f, Math.min(1f, (ax + t * ex) / vw));
+    rel[1] = Math.max(0f, Math.min(1f, (ay + t * ey) / vh));
+  }
+
+  // Adjusts the paired vertex of an inner edge so the edge aligns with refDir.
+  // The orientation of refDir is auto-corrected so paired stays on the "correct" side of dragged.
+  // Inner edge length is preserved from the current positions.
+  private void adjustPairedInnerVertex(float[] dragged, float[] paired,
+                                        float refDirX, float refDirY, int vw, int vh) {
+    float dax = dragged[0] * vw, day = dragged[1] * vh;
+    float pbx = paired[0] * vw,  pby = paired[1] * vh;
+    float innerLen = (float) Math.hypot(pbx - dax, pby - day);
+    float dlen = (float) Math.hypot(refDirX, refDirY);
+    if (dlen < 1e-3f || innerLen < 1e-3f) return;
+    float nx = refDirX / dlen, ny = refDirY / dlen;
+    // Ensure direction points from dragged toward paired, not backward.
+    if ((pbx - dax) * nx + (pby - day) * ny < 0) { nx = -nx; ny = -ny; }
+    paired[0] = Math.max(0f, Math.min(1f, (dax + innerLen * nx) / vw));
+    paired[1] = Math.max(0f, Math.min(1f, (day + innerLen * ny) / vh));
   }
 }

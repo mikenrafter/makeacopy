@@ -129,9 +129,7 @@
                 android:ellipsize="end" />
     </LinearLayout>
 
-    <!-- Unified toolbar strip: scrollable mode controls + fixed rotate + aspect buttons.
-         Single row above the crop button container; provides a consistent surface background
-         so icons always contrast regardless of the image content beneath. -->
+    <!-- Unified toolbar strip: single horizontally scrolling row of all controls. -->
     <LinearLayout
             android:id="@+id/toolbar_strip"
             android:layout_width="0dp"
@@ -146,12 +144,10 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent">
 
-        <!-- Scrollable mode controls (mode label + 6 mode/assist buttons) -->
         <HorizontalScrollView
                 android:id="@+id/crop_controls_scroll"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:scrollbars="none">
 
             <LinearLayout
@@ -222,75 +218,76 @@
                         app:tint="?attr/colorControlNormal"
                         app:tooltipText="@string/crop_columnar_split_cd"/>
 
+                <!-- Divider -->
+                <View
+                        android:layout_width="1dp"
+                        android:layout_height="32dp"
+                        android:background="?attr/colorOutlineVariant"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"/>
+
+                <!-- Rotation buttons -->
+                <ImageButton
+                        android:id="@+id/button_rotate_left"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/rotate_left_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_rotate_left"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/rotate_left_cd"/>
+
+                <ImageButton
+                        android:id="@+id/button_rotate_right"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/rotate_right_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_rotate_right"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/rotate_right_cd"/>
+
+                <!-- Undo / Redo -->
+                <ImageButton
+                        android:id="@+id/crop_undo_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_undo_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_undo"
+                        android:alpha="0.3"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_undo_cd"/>
+
+                <ImageButton
+                        android:id="@+id/crop_redo_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_redo_cd"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_redo"
+                        android:alpha="0.3"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_redo_cd"/>
+
+                <!-- Aspect-ratio -->
+                <ImageButton
+                        android:id="@+id/crop_aspect_button"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/crop_aspect_label"
+                        android:padding="8dp"
+                        android:src="@drawable/ic_aspect_ratio"
+                        app:tint="?attr/colorControlNormal"
+                        app:tooltipText="@string/crop_aspect_label"/>
+
             </LinearLayout>
         </HorizontalScrollView>
-
-        <!-- Divider between scrollable area and fixed right buttons -->
-        <View
-                android:layout_width="1dp"
-                android:layout_height="32dp"
-                android:background="?attr/colorOutlineVariant"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"/>
-
-        <!-- Rotation buttons: always visible, fixed at right of scroll area -->
-        <ImageButton
-                android:id="@+id/button_rotate_left"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/rotate_left_cd"
-                android:padding="8dp"
-                android:src="@drawable/ic_rotate_left"
-                app:tint="?attr/colorControlNormal"
-                app:tooltipText="@string/rotate_left_cd"/>
-
-        <ImageButton
-                android:id="@+id/button_rotate_right"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/rotate_right_cd"
-                android:padding="8dp"
-                android:src="@drawable/ic_rotate_right"
-                app:tint="?attr/colorControlNormal"
-                app:tooltipText="@string/rotate_right_cd"/>
-
-        <ImageButton
-                android:id="@+id/crop_undo_button"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/crop_undo_cd"
-                android:padding="8dp"
-                android:src="@drawable/ic_undo"
-                android:alpha="0.3"
-                app:tint="?attr/colorControlNormal"
-                app:tooltipText="@string/crop_undo_cd"/>
-
-        <ImageButton
-                android:id="@+id/crop_redo_button"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/crop_redo_cd"
-                android:padding="8dp"
-                android:src="@drawable/ic_redo"
-                android:alpha="0.3"
-                app:tint="?attr/colorControlNormal"
-                app:tooltipText="@string/crop_redo_cd"/>
-
-        <!-- Aspect-ratio button: rightmost fixed button -->
-        <ImageButton
-                android:id="@+id/crop_aspect_button"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/crop_aspect_label"
-                android:padding="8dp"
-                android:src="@drawable/ic_aspect_ratio"
-                app:tint="?attr/colorControlNormal"
-                app:tooltipText="@string/crop_aspect_label"/>
 
     </LinearLayout>
 

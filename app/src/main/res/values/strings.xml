@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="app_name">MakeACopy</string>
+    <string name="app_name">MakeACopy-profilesalpha</string>
 
     <!-- OCR Review: Text mode editor tooltip documenting current behavior -->
     <string name="tip_text_mode_editing">Text mode: Line breaks and punctuation are currently normalized to spaces. If
@@ -511,6 +511,22 @@
     <string name="crop_mode_remove_vertex" tools:ignore="MissingTranslation">−VERT</string>
     <string name="crop_mode_scale_edges" tools:ignore="MissingTranslation">MOVE</string>
     <string name="crop_mode_columnar_split" tools:ignore="MissingTranslation">SPLIT</string>
+    <!-- Snap-toggle icon labels -->
+    <string name="crop_snap_free" tools:ignore="MissingTranslation">Snap: free movement</string>
+    <string name="crop_snap_right_angle" tools:ignore="MissingTranslation">Snap: right angles</string>
+    <string name="crop_snap_parallelogram" tools:ignore="MissingTranslation">Snap: parallelogram</string>
+    <!-- Edge-lock icon labels -->
+    <string name="crop_edge_lock_none" tools:ignore="MissingTranslation">Edge lock: off</string>
+    <string name="crop_edge_lock_horizontal" tools:ignore="MissingTranslation">Edge lock: horizontal</string>
+    <string name="crop_edge_lock_vertical" tools:ignore="MissingTranslation">Edge lock: vertical</string>
+    <!-- Vertex toggle button -->
+    <string name="crop_vertex_toggle_cd" tools:ignore="MissingTranslation">Add or remove vertex</string>
+    <string name="crop_vertex_add" tools:ignore="MissingTranslation">Tap an edge to add a vertex</string>
+    <string name="crop_vertex_remove" tools:ignore="MissingTranslation">Tap a corner to remove it</string>
+    <string name="crop_vertex_disabled" tools:ignore="MissingTranslation">Vertex editing disabled</string>
+    <!-- Undo / Redo history buttons -->
+    <string name="crop_undo_cd" tools:ignore="MissingTranslation">Undo</string>
+    <string name="crop_redo_cd" tools:ignore="MissingTranslation">Redo</string>
 
     <!-- Toolbar click feedback toasts -->
     <string name="toast_rotated_left" tools:ignore="MissingTranslation">Rotated 90° counter-clockwise</string>

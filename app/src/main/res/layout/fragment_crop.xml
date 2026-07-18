@@ -181,7 +181,7 @@
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/crop_snap_toggle_cd"
                         android:padding="8dp"
-                        android:src="@drawable/ic_right_angle"
+                        android:src="@drawable/ic_snap_free"
                         app:tint="?attr/colorControlNormal"
                         app:tooltipText="@string/crop_snap_toggle_cd"/>
 
@@ -193,45 +193,22 @@
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/crop_edge_lock_cd"
                         android:padding="8dp"
-                        android:src="@drawable/ic_tune"
+                        android:src="@drawable/ic_lock_none"
                         app:tint="?attr/colorControlNormal"
                         app:tooltipText="@string/crop_edge_lock_cd"/>
 
-                <!-- Add-vertex mode toggle -->
+                <!-- Vertex toggle: cycles DISABLED → ADD → REMOVE → DISABLED -->
                 <ImageButton
                         android:id="@+id/crop_add_vertex_button"
                         android:layout_width="48dp"
                         android:layout_height="48dp"
                         android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/crop_add_vertex_cd"
+                        android:contentDescription="@string/crop_vertex_toggle_cd"
                         android:padding="8dp"
                         android:src="@drawable/ic_add"
+                        android:alpha="0.4"
                         app:tint="?attr/colorControlNormal"
-                        app:tooltipText="@string/crop_add_vertex_cd"/>
-
-                <!-- Remove-vertex mode toggle -->
-                <ImageButton
-                        android:id="@+id/crop_remove_vertex_button"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/crop_remove_vertex_cd"
-                        android:padding="8dp"
-                        android:src="@drawable/ic_close"
-                        app:tint="?attr/colorControlNormal"
-                        app:tooltipText="@string/crop_remove_vertex_cd"/>
-
-                <!-- Scale-edges mode toggle -->
-                <ImageButton
-                        android:id="@+id/crop_scale_edges_button"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/crop_scale_edges_cd"
-                        android:padding="8dp"
-                        android:src="@drawable/ic_zoom_24"
-                        app:tint="?attr/colorControlNormal"
-                        app:tooltipText="@string/crop_scale_edges_cd"/>
+                        app:tooltipText="@string/crop_vertex_toggle_cd"/>
 
                 <!-- Columnar-split mode toggle -->
                 <ImageButton
@@ -241,7 +218,7 @@
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/crop_columnar_split_cd"
                         android:padding="8dp"
-                        android:src="@drawable/ic_document"
+                        android:src="@drawable/ic_columnar_split"
                         app:tint="?attr/colorControlNormal"
                         app:tooltipText="@string/crop_columnar_split_cd"/>
 
@@ -278,6 +255,30 @@
                 android:src="@drawable/ic_rotate_right"
                 app:tint="?attr/colorControlNormal"
                 app:tooltipText="@string/rotate_right_cd"/>
+
+        <ImageButton
+                android:id="@+id/crop_undo_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/crop_undo_cd"
+                android:padding="8dp"
+                android:src="@drawable/ic_undo"
+                android:alpha="0.3"
+                app:tint="?attr/colorControlNormal"
+                app:tooltipText="@string/crop_undo_cd"/>
+
+        <ImageButton
+                android:id="@+id/crop_redo_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/crop_redo_cd"
+                android:padding="8dp"
+                android:src="@drawable/ic_redo"
+                android:alpha="0.3"
+                app:tint="?attr/colorControlNormal"
+                app:tooltipText="@string/crop_redo_cd"/>
 
         <!-- Aspect-ratio button: rightmost fixed button -->
         <ImageButton

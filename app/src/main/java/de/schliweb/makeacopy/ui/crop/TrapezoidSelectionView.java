@@ -563,10 +563,6 @@ public class TrapezoidSelectionView extends View {
   private final float[] parallelAnchorXs = new float[4];
   private final float[] parallelAnchorYs = new float[4];
 
-  // Snapshot of all 4 corners at touch-down for corner drag (used for snap re-projection)
-  private final float[] cornerDragAnchorXs = new float[4];
-  private final float[] cornerDragAnchorYs = new float[4];
-
   // Inner-grid paint objects (initialised in initInnerGridPaints())
   @Nullable private Paint innerGridPaint;
   @Nullable private Paint columnSplitPaint;
@@ -1293,91 +1289,6 @@ public class TrapezoidSelectionView extends View {
     }
 
     return new float[] {(float) r.x, (float) r.y};
-  }
-
-  /**
-   * Re-projects inserted vertices on the two edges adjacent to corner {@code c} after the corner
-   * has been moved to {@code (newX, newY)}. Each inserted vertex retains its parametric position
-   * {@code t} along the edge, computed relative to the original (touch-down) edge endpoints stored
-   * in {@code cornerDragAnchorXs/Ys}. The vertex is then placed at {@code A_new + t*(B_new - A_new)}.
-   *
-   * <p>Called after every corner drag step (right-angle snap, parallelogram mode, plain drag) to
-   * keep inserted vertices on their respective edges.
-   *
-   * @param c corner index (0..3) that has moved
-   * @param newX new x of corners[c] (already applied via updateCorner)
-   * @param newY new y of corners[c]
-   */
-  private void reprojectInsertedVerticesAfterCornerMove(int c, float newX, float newY) {
-    if (corners == null) return;
-    int w = getWidth(), h = getHeight();
-    if (w <= 0 || h <= 0) return;
-
-    // Edge (c+3)%4 → c: starts at corners[(c+3)%4], ends at corners[c]
-    // Edge c → (c+1)%4: starts at corners[c], ends at corners[(c+1)%4]
-    int prevCorner = (c + 3) % 4;
-    int nextCorner = (c + 1) % 4;
-    int prevEdge = (c + 3) % 4; // edge prevCorner → c
-    int nextEdge = c;            // edge c → nextCorner
-
-    // Anchor endpoints (at touch-down)
-    float origCx = cornerDragAnchorXs[c];
-    float origCy = cornerDragAnchorYs[c];
-    float origPrevX = cornerDragAnchorXs[prevCorner];
-    float origPrevY = cornerDragAnchorYs[prevCorner];
-    float origNextX = cornerDragAnchorXs[nextCorner];
-    float origNextY = cornerDragAnchorYs[nextCorner];
-
-    // New endpoints (prevCorner and nextCorner haven't moved for non-parallelogram; for
-    // parallelogram they may have been updated by their own reprojectInsertedVerticesAfterCornerMove calls)
-    float newPrevX = corners[prevCorner].x;
-    float newPrevY = corners[prevCorner].y;
-    float newNextX = corners[nextCorner].x;
-    float newNextY = corners[nextCorner].y;
-
-    // Re-project edge prevEdge (prevCorner→c): list = insertedListForEdge(prevEdge)
-    {
-      List<float[]> ins = insertedListForEdge(prevEdge);
-      if (!ins.isEmpty()) {
-        // Original edge direction: origPrevX→origCx
-        float origEx = origCx - origPrevX, origEy = origCy - origPrevY;
-        float origLenSq = origEx * origEx + origEy * origEy;
-        for (float[] v : ins) {
-          float absX = v[0] * w, absY = v[1] * h;
-          // Parametric position t along original edge
-          float t = (origLenSq > 1e-6f)
-              ? ((absX - origPrevX) * origEx + (absY - origPrevY) * origEy) / origLenSq
-              : 0.5f;
-          t = Math.max(0f, Math.min(1f, t));
-          // New position on new edge
-          float nx = newPrevX + t * (newX - newPrevX);
-          float ny = newPrevY + t * (newY - newPrevY);
-          v[0] = Math.max(0f, Math.min(1f, nx / w));
-          v[1] = Math.max(0f, Math.min(1f, ny / h));
-        }
-      }
-    }
-
-    // Re-project edge nextEdge (c→nextCorner): list = insertedListForEdge(nextEdge)
-    {
-      List<float[]> ins = insertedListForEdge(nextEdge);
-      if (!ins.isEmpty()) {
-        // Original edge direction: origCx→origNextX
-        float origEx = origNextX - origCx, origEy = origNextY - origCy;
-        float origLenSq = origEx * origEx + origEy * origEy;
-        for (float[] v : ins) {
-          float absX = v[0] * w, absY = v[1] * h;
-          float t = (origLenSq > 1e-6f)
-              ? ((absX - origCx) * origEx + (absY - origCy) * origEy) / origLenSq
-              : 0.5f;
-          t = Math.max(0f, Math.min(1f, t));
-          float nx = newX + t * (newNextX - newX);
-          float ny = newY + t * (newNextY - newY);
-          v[0] = Math.max(0f, Math.min(1f, nx / w));
-          v[1] = Math.max(0f, Math.min(1f, ny / h));
-        }
-      }
-    }
   }
 
   /** Resets all snap state. Called on pointer-up / cancel to avoid stale highlights. */
@@ -3264,11 +3175,6 @@ public class TrapezoidSelectionView extends View {
         // Check if a corner was touched
         activeCornerIndex = findCornerIndex(x, y);
         if (activeCornerIndex != -1) {
-          // Snapshot all corners at touch-down (used for snap re-projection and parallelogram mode)
-          for (int i = 0; i < 4; i++) {
-            cornerDragAnchorXs[i] = corners[i].x;
-            cornerDragAnchorYs[i] = corners[i].y;
-          }
           // Snapshot all corners for parallelogram mode
           if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
             for (int i = 0; i < 4; i++) {
@@ -3588,16 +3494,11 @@ public class TrapezoidSelectionView extends View {
             testYs[opposite] = newOppY;
             if (CropEdgeGeometry.isQuadValid(testXs, testYs)) {
               updateCorner(opposite, newOppX, newOppY);
-              reprojectInsertedVerticesAfterCornerMove(opposite, newOppX, newOppY);
             }
           }
 
           // Use updateCorner to maintain both absolute and relative coordinates
           updateCorner(activeCornerIndex, tx, ty);
-          // Re-project inserted vertices on adjacent edges of the moved corner so they stay
-          // on the (now possibly snapped) edge lines. Must run after updateCorner so corners[c]
-          // reflects the new position; the original endpoints at touch-down are in cornerDragAnchorXs/Ys.
-          reprojectInsertedVerticesAfterCornerMove(activeCornerIndex, tx, ty);
 
           // Update magnifier position if active. Use raw event coordinates so the magnifier
           // shows the on-screen content under the finger; under Pan/Zoom this is what the

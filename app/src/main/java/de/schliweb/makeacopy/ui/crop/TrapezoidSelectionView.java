@@ -3702,30 +3702,29 @@ public class TrapezoidSelectionView extends View {
             updateCorner(ea, edgeAnchorXs[ea] + railD * edgeRailX, edgeAnchorYs[ea] + railD * edgeRailY);
             updateCorner(eb, edgeAnchorXs[eb] + railD * edgeRailX, edgeAnchorYs[eb] + railD * edgeRailY);
           } else {
-            boolean mirrorOpposite = (angleSnapMode == AngleSnapMode.PARALLELOGRAM);
-            CropEdgeGeometry.EdgeTranslation res =
-                CropEdgeGeometry.applyEdgeTranslation(
-                    edgeAnchorXs,
-                    edgeAnchorYs,
-                    activeEdgeIndex,
-                    edgeAnchorMidX,
-                    edgeAnchorMidY,
-                    edgeAnchorNx,
-                    edgeAnchorNy,
-                    x,
-                    y,
-                    mirrorOpposite);
-            if (res.applied) {
-              if (mirrorOpposite) {
-                for (int i = 0; i < 4; i++) updateCorner(i, res.xs[i], res.ys[i]);
-              } else {
-                updateCorner(ea, res.xs[ea], res.ys[ea]);
-                updateCorner(eb, res.xs[eb], res.ys[eb]);
-              }
+            // PERP: scale the edge length around its midpoint.
+            // Project drag onto the outward normal to get a signed displacement.
+            float perpD = (x - edgeDragDownX) * edgeAnchorNx + (y - edgeDragDownY) * edgeAnchorNy;
+            // Determine which perpendicular direction means "expand" using slope-based rule:
+            // |slope| < 0.5 → nearly horizontal: rightward = expand, leftward = shrink.
+            // |slope| >= 0.5 → more vertical: upward (negative screen-Y) = expand.
+            float slope = (Math.abs(edgeAnchorNx) > 1e-4f) ? edgeAnchorNy / edgeAnchorNx : Float.MAX_VALUE;
+            float scaleSign;
+            if (slope < 0.5f && slope > -0.5f) {
+              scaleSign = edgeAnchorNx > 0 ? 1f : -1f;
+            } else {
+              scaleSign = edgeAnchorNy < 0 ? 1f : -1f;
             }
-            if (debugLogsEnabled) {
-              Log.d(TAG, "MOVE edge=" + activeEdgeIndex + ", applied=" + res.applied
-                  + ", dxOrth=" + res.dxOrth + ", dyOrth=" + res.dyOrth);
+            float scaledD = scaleSign * perpD;
+            // Half-vector from midpoint to corner A, anchored at touch-down positions.
+            float hx = edgeAnchorXs[ea] - edgeAnchorMidX;
+            float hy = edgeAnchorYs[ea] - edgeAnchorMidY;
+            float halfLen = (float) Math.hypot(hx, hy);
+            if (halfLen > 1e-3f) {
+              float newHalfLen = Math.max(10f, halfLen + scaledD);
+              float ratio = newHalfLen / halfLen;
+              updateCorner(ea, edgeAnchorMidX + hx * ratio, edgeAnchorMidY + hy * ratio);
+              updateCorner(eb, edgeAnchorMidX - hx * ratio, edgeAnchorMidY - hy * ratio);
             }
           }
           // Show magnifiers at the two corner handles being dragged.
@@ -4027,8 +4026,8 @@ public class TrapezoidSelectionView extends View {
                   + corners[activeCornerIndex].y
                   + ")");
         }
-        // Dismiss magnifiers if shown
-        if (magnifier != null && isDraggingWithMagnifier) {
+        // Dismiss both magnifiers on any pointer-up, regardless of drag type.
+        if (magnifier != null) {
           try {
             magnifier.dismiss();
           } catch (Throwable t) {

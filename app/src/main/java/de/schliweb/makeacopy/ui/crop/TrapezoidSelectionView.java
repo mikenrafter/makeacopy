@@ -499,6 +499,10 @@ public class TrapezoidSelectionView extends View {
   /** True while a rail snap is engaged; used to fire haptic only on inactive→active. */
   private boolean snapRailEngaged = false;
 
+  /** Per-edge snap-active state for inserted-vertex RIGHT_ANGLE snap (prev/next sub-edge). */
+  private boolean ivPrevEdgeSnapActive = false;
+  private boolean ivNextEdgeSnapActive = false;
+
   // ===== User-adjustment/auto-init suppression state =====
   private boolean isUserAdjusting =
       false; // true while user is dragging a handle or shortly after release
@@ -1842,6 +1846,8 @@ public class TrapezoidSelectionView extends View {
   /** Resets all snap state. Called on pointer-up / cancel to avoid stale rail overlays. */
   private void resetRightAngleSnapState() {
     for (int i = 0; i < 4; i++) edgeSnapActive[i] = false;
+    ivPrevEdgeSnapActive = false;
+    ivNextEdgeSnapActive = false;
     clearSnapRails();
     snapRailEngaged = false;
   }
@@ -3188,6 +3194,12 @@ public class TrapezoidSelectionView extends View {
           midY = mids[1];
           dirX = rail[0];
           dirY = rail[1];
+        } else if (activeScaleEdgeId >= 100) {
+          // Inner edge: use its own midpoint; edgeRailX/Y is set to innerEdgeNorm in THROUGHLINE mode.
+          midX = scaleEdgeMidX;
+          midY = scaleEdgeMidY;
+          dirX = edgeRailX;
+          dirY = edgeRailY;
         } else {
           midX = edgeAnchorMidX;
           midY = edgeAnchorMidY;
@@ -3983,6 +3995,18 @@ public class TrapezoidSelectionView extends View {
             try { getParent().requestDisallowInterceptTouchEvent(true); } catch (Throwable ignore) {}
             updateSystemGestureExclusion();
             notifyDragStateChanged(true);
+            // Snapshot drag-start position for snap-rail anchor.
+            {
+              int ivw2 = getWidth(), ivh2 = getHeight();
+              PointF ivAbs = getInsertedVertexAbsPos(ivId, ivw2, ivh2);
+              if (ivAbs != null) {
+                cornerDragStartX = ivAbs.x;
+                cornerDragStartY = ivAbs.y;
+              }
+              ivPrevEdgeSnapActive = false;
+              ivNextEdgeSnapActive = false;
+              refreshSnapRailsForInsertedVertex(ivId);
+            }
             invalidate();
             return true;
           }
@@ -4006,6 +4030,12 @@ public class TrapezoidSelectionView extends View {
             // Rail = tangent of inner edge (perpendicular to its normal)
             edgeRailX = -innerEdgeNormY;
             edgeRailY =  innerEdgeNormX;
+            // THROUGHLINE_RAIL_SCALE: swap rail to the inner-edge normal direction so that
+            // dragging perpendicular to the edge translates, dragging along it scales.
+            if (edgeAdjustmentMode == EdgeAdjustmentMode.THROUGHLINE_RAIL_SCALE) {
+              edgeRailX = innerEdgeNormX;
+              edgeRailY = innerEdgeNormY;
+            }
             invalidate();
             return true;
           }
@@ -4346,8 +4376,12 @@ public class TrapezoidSelectionView extends View {
           updateSystemGestureExclusion();
           int ivw = getWidth(), ivh = getHeight();
           if (ivw > 0 && ivh > 0) {
-            float relX = Math.max(0f, Math.min(1f, x / ivw));
-            float relY = Math.max(0f, Math.min(1f, y / ivh));
+            // Apply angle-snap constraint before converting to relative coords.
+            float[] ivSnapped = applySnapForInsertedVertex(activeInsertedVertexId, x, y);
+            float relX = Math.max(0f, Math.min(1f, ivSnapped[0] / ivw));
+            float relY = Math.max(0f, Math.min(1f, ivSnapped[1] / ivh));
+            // Keep snap rails visible during the whole drag.
+            refreshSnapRailsForInsertedVertex(activeInsertedVertexId);
             // Move only the dragged inserted vertex. Snap modes must not translate its
             // opposite-side sibling (old parallelogram lockstep); that was replaced by
             // angle/rail constraints that apply to the active handle alone.
@@ -4870,6 +4904,218 @@ public class TrapezoidSelectionView extends View {
     float ex = bx - ax, ey = by - ay;
     float len = (float) Math.hypot(ex, ey);
     return len > 1e-3f ? new float[]{ex / len, ey / len} : new float[]{0f, 1f};
+  }
+
+  // -------------------------------------------------------------------------
+  // Inserted-vertex snap helpers
+  // -------------------------------------------------------------------------
+
+  /** Returns the absolute position of inserted vertex {@code ivId}, or null if out of range. */
+  private PointF getInsertedVertexAbsPos(int ivId, int w, int h) {
+    if (ivId >= 100 && ivId < 200) {
+      int i = ivId - 100;
+      if (i < topInserted.size()) return relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], w, h);
+    } else if (ivId >= 200 && ivId < 300) {
+      int i = ivId - 200;
+      if (i < bottomInserted.size()) return relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], w, h);
+    } else if (ivId >= 300 && ivId < 400) {
+      int j = ivId - 300;
+      if (j < rightInserted.size()) return relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], w, h);
+    } else if (ivId >= 400) {
+      int j = ivId - 400;
+      if (j < leftInserted.size()) return relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], w, h);
+    }
+    return null;
+  }
+
+  /**
+   * Returns the absolute position of the vertex physically preceding {@code ivId} on its outer edge.
+   * For topInserted[i]: prev = topInserted[i-1] or corners[0].
+   * For bottomInserted[i]: prev = bottomInserted[i-1] or corners[3].
+   * For rightInserted[j]: prev = rightInserted[j-1] or corners[1].
+   * For leftInserted[j]: prev = leftInserted[j-1] or corners[0].
+   */
+  private PointF getInsertedVertexPrevNeighborAbs(int ivId) {
+    int w = getWidth(), h = getHeight();
+    if (ivId >= 100 && ivId < 200) {
+      int i = ivId - 100;
+      if (i == 0) return new PointF(corners[0].x, corners[0].y);
+      return relativeToAbsolute(topInserted.get(i - 1)[0], topInserted.get(i - 1)[1], w, h);
+    } else if (ivId >= 200 && ivId < 300) {
+      int i = ivId - 200;
+      if (i == 0) return new PointF(corners[3].x, corners[3].y);
+      return relativeToAbsolute(bottomInserted.get(i - 1)[0], bottomInserted.get(i - 1)[1], w, h);
+    } else if (ivId >= 300 && ivId < 400) {
+      int j = ivId - 300;
+      if (j == 0) return new PointF(corners[1].x, corners[1].y);
+      return relativeToAbsolute(rightInserted.get(j - 1)[0], rightInserted.get(j - 1)[1], w, h);
+    } else {
+      int j = ivId - 400;
+      if (j == 0) return new PointF(corners[0].x, corners[0].y);
+      return relativeToAbsolute(leftInserted.get(j - 1)[0], leftInserted.get(j - 1)[1], w, h);
+    }
+  }
+
+  /**
+   * Returns the absolute position of the vertex physically following {@code ivId} on its outer edge.
+   * For topInserted[i]: next = topInserted[i+1] or corners[1].
+   * For bottomInserted[i]: next = bottomInserted[i+1] or corners[2].
+   * For rightInserted[j]: next = rightInserted[j+1] or corners[2].
+   * For leftInserted[j]: next = leftInserted[j+1] or corners[3].
+   */
+  private PointF getInsertedVertexNextNeighborAbs(int ivId) {
+    int w = getWidth(), h = getHeight();
+    if (ivId >= 100 && ivId < 200) {
+      int i = ivId - 100;
+      if (i >= topInserted.size() - 1) return new PointF(corners[1].x, corners[1].y);
+      return relativeToAbsolute(topInserted.get(i + 1)[0], topInserted.get(i + 1)[1], w, h);
+    } else if (ivId >= 200 && ivId < 300) {
+      int i = ivId - 200;
+      if (i >= bottomInserted.size() - 1) return new PointF(corners[2].x, corners[2].y);
+      return relativeToAbsolute(bottomInserted.get(i + 1)[0], bottomInserted.get(i + 1)[1], w, h);
+    } else if (ivId >= 300 && ivId < 400) {
+      int j = ivId - 300;
+      if (j >= rightInserted.size() - 1) return new PointF(corners[2].x, corners[2].y);
+      return relativeToAbsolute(rightInserted.get(j + 1)[0], rightInserted.get(j + 1)[1], w, h);
+    } else {
+      int j = ivId - 400;
+      if (j >= leftInserted.size() - 1) return new PointF(corners[3].x, corners[3].y);
+      return relativeToAbsolute(leftInserted.get(j + 1)[0], leftInserted.get(j + 1)[1], w, h);
+    }
+  }
+
+  /**
+   * Returns the absolute position of the paired opposite inserted vertex for {@code ivId}, or null.
+   * topInserted[i] ↔ bottomInserted[i], rightInserted[j] ↔ leftInserted[j].
+   */
+  private PointF getInsertedVertexOppositeAbs(int ivId) {
+    int w = getWidth(), h = getHeight();
+    if (ivId >= 100 && ivId < 200) {
+      int i = ivId - 100;
+      if (i < bottomInserted.size()) return relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], w, h);
+    } else if (ivId >= 200 && ivId < 300) {
+      int i = ivId - 200;
+      if (i < topInserted.size()) return relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], w, h);
+    } else if (ivId >= 300 && ivId < 400) {
+      int j = ivId - 300;
+      if (j < leftInserted.size()) return relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], w, h);
+    } else if (ivId >= 400) {
+      int j = ivId - 400;
+      if (j < rightInserted.size()) return relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], w, h);
+    }
+    return null;
+  }
+
+  /**
+   * Returns the clockwise-vertex index for inserted vertex {@code ivId} within
+   * {@link #getClockwiseVertices()}, or -1 if not found.
+   */
+  private int findCwIndexForInsertedVertex(int ivId) {
+    int nTop = topInserted.size(), nRight = rightInserted.size();
+    int nBot = bottomInserted.size(), nLeft = leftInserted.size();
+    if (ivId >= 100 && ivId < 200) {
+      int i = ivId - 100;
+      if (i < nTop) return 1 + i;
+    } else if (ivId >= 300 && ivId < 400) {
+      int j = ivId - 300;
+      if (j < nRight) return nTop + 2 + j;
+    } else if (ivId >= 200 && ivId < 300) {
+      int i = ivId - 200;
+      if (i < nBot) return nTop + nRight + 3 + (nBot - 1 - i);
+    } else if (ivId >= 400) {
+      int j = ivId - 400;
+      if (j < nLeft) return nTop + nRight + nBot + 4 + (nLeft - 1 - j);
+    }
+    return -1;
+  }
+
+  /**
+   * Populates snap-axis rails for the current {@link #angleSnapMode} while inserted vertex
+   * {@code ivId} is being dragged. Uses {@link #cornerDragStartX}/{@link #cornerDragStartY} as the
+   * rail anchor (set at ACTION_DOWN).
+   */
+  private void refreshSnapRailsForInsertedVertex(int ivId) {
+    clearSnapRails();
+    if (angleSnapMode == AngleSnapMode.FREE || corners == null) return;
+    PointF prev = getInsertedVertexPrevNeighborAbs(ivId);
+    PointF next = getInsertedVertexNextNeighborAbs(ivId);
+    PointF opp  = getInsertedVertexOppositeAbs(ivId);
+    switch (angleSnapMode) {
+      case RIGHT_ANGLE:
+        if (prev != null) { addSnapRail(prev.x, prev.y, 1f, 0f); addSnapRail(prev.x, prev.y, 0f, 1f); }
+        if (next != null) { addSnapRail(next.x, next.y, 1f, 0f); addSnapRail(next.x, next.y, 0f, 1f); }
+        break;
+      case PARALLELOGRAM:
+        // Fall through: use adjacent-edge directions as an approximation.
+      case PARALLEL_RAIL:
+        if (prev != null) addSnapRail(cornerDragStartX, cornerDragStartY,
+            cornerDragStartX - prev.x, cornerDragStartY - prev.y);
+        if (next != null) addSnapRail(cornerDragStartX, cornerDragStartY,
+            next.x - cornerDragStartX, next.y - cornerDragStartY);
+        break;
+      case THROUGHLINE_RAIL:
+        if (opp != null) addSnapRail(cornerDragStartX, cornerDragStartY,
+            cornerDragStartX - opp.x, cornerDragStartY - opp.y);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /**
+   * Applies the current {@link #angleSnapMode} to constrain the candidate position
+   * {@code (x, y)} for inserted vertex {@code ivId}. Returns the (possibly snapped) position.
+   */
+  private float[] applySnapForInsertedVertex(int ivId, float x, float y) {
+    if (angleSnapMode == AngleSnapMode.FREE || corners == null) return new float[]{x, y};
+    PointF prev = getInsertedVertexPrevNeighborAbs(ivId);
+    PointF next = getInsertedVertexNextNeighborAbs(ivId);
+    PointF opp  = getInsertedVertexOppositeAbs(ivId);
+    switch (angleSnapMode) {
+      case RIGHT_ANGLE: {
+        int cwIdx = findCwIndexForInsertedVertex(ivId);
+        if (cwIdx < 0) return new float[]{x, y};
+        float[][] cwVerts = getClockwiseVertices();
+        if (cwVerts.length < 3) return new float[]{x, y};
+        de.schliweb.makeacopy.ui.crop.geom.RightAngleSnap.Pt[] pts =
+            new de.schliweb.makeacopy.ui.crop.geom.RightAngleSnap.Pt[cwVerts.length];
+        for (int k = 0; k < cwVerts.length; k++)
+          pts[k] = de.schliweb.makeacopy.ui.crop.geom.RightAngleSnap.Pt.of(cwVerts[k][0], cwVerts[k][1]);
+        de.schliweb.makeacopy.ui.crop.geom.RightAngleSnap.Result r =
+            de.schliweb.makeacopy.ui.crop.geom.RightAngleSnap.evaluate(
+                pts, cwIdx, x, y, ivPrevEdgeSnapActive, ivNextEdgeSnapActive);
+        ivPrevEdgeSnapActive = r.prevEdgeSnapped;
+        ivNextEdgeSnapActive = r.nextEdgeSnapped;
+        boolean engaged = r.prevEdgeSnapped || r.nextEdgeSnapped;
+        if (engaged && !snapRailEngaged) { snapRailEngaged = true; announceSnapEngaged(); }
+        else if (!engaged) snapRailEngaged = false;
+        return new float[]{(float) r.x, (float) r.y};
+      }
+      case PARALLELOGRAM:
+        // Not implemented for inner vertices; fall through to raw position.
+        return new float[]{x, y};
+      case PARALLEL_RAIL: {
+        if (prev == null || next == null) return new float[]{x, y};
+        de.schliweb.makeacopy.ui.crop.geom.ParallelRailSnap.Result r =
+            de.schliweb.makeacopy.ui.crop.geom.ParallelRailSnap.evaluate(
+                prev.x, prev.y, cornerDragStartX, cornerDragStartY, next.x, next.y, x, y);
+        boolean snapped = r.snappedRailIndex >= 0;
+        if (snapped && !snapRailEngaged) { snapRailEngaged = true; announceSnapEngaged(); }
+        else if (!snapped) snapRailEngaged = false;
+        return new float[]{r.x, r.y};
+      }
+      case THROUGHLINE_RAIL: {
+        if (opp == null) return new float[]{x, y};
+        de.schliweb.makeacopy.ui.crop.geom.ThroughlineRailSnap.Result r =
+            de.schliweb.makeacopy.ui.crop.geom.ThroughlineRailSnap.evaluate(
+                cornerDragStartX, cornerDragStartY, opp.x, opp.y, x, y);
+        if (r.snapped && !snapRailEngaged) { snapRailEngaged = true; announceSnapEngaged(); }
+        else if (!r.snapped) snapRailEngaged = false;
+        return new float[]{r.x, r.y};
+      }
+      default:
+        return new float[]{x, y};
+    }
   }
 
   private boolean findOuterSubSegMidpoint(float x, float y) {

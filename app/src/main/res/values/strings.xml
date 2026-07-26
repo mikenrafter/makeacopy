@@ -144,6 +144,9 @@
     <string name="batch_start_cropping">Start cropping</string>
     <string name="batch_capture_discard_title">Discard captures?</string>
     <string name="batch_capture_discard_message">%1$d captured images will be discarded. Continue?</string>
+    <string name="batch_preview_recrop">Re-crop</string>
+    <string name="batch_preview_accept">Accept</string>
+    <string name="batch_preview_hint">Check the crop result, then accept or re-crop.</string>
 
     <!-- Photo picker multi-select sort options -->
     <string name="sort_images_title">Sort images</string>
@@ -603,6 +606,11 @@
     <!-- Undo / Redo history buttons -->
     <string name="crop_undo_cd" tools:ignore="MissingTranslation">Undo</string>
     <string name="crop_redo_cd" tools:ignore="MissingTranslation">Redo</string>
+    <!-- Multi-shape presets (batch left/right reuse) -->
+    <string name="crop_shape_slot_cd" tools:ignore="MissingTranslation">Crop shape %1$d</string>
+    <string name="crop_shape_add_cd" tools:ignore="MissingTranslation">Add crop shape</string>
+    <string name="toast_crop_shape_selected" tools:ignore="MissingTranslation">Shape %1$d</string>
+    <string name="toast_crop_shape_added" tools:ignore="MissingTranslation">Added shape %1$d</string>
 
     <!-- Toolbar click feedback toasts -->
     <string name="toast_rotated_left" tools:ignore="MissingTranslation">Rotated 90° counter-clockwise</string>

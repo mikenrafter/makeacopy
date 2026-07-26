@@ -812,9 +812,27 @@ public class ExportFragment extends Fragment {
               Bitmap curPreview = exportViewModel.getDocumentBitmap().getValue();
               boolean found = false;
               if (curPreview != null && pages != null) {
-                for (de.schliweb.makeacopy.ui.export.session.CompletedScan s : pages) {
+                for (int i = 0; i < pages.size(); i++) {
+                  de.schliweb.makeacopy.ui.export.session.CompletedScan s = pages.get(i);
                   if (s != null && s.inMemoryBitmap() == curPreview) {
                     found = true;
+                    activeSessionPageIndex = i;
+                    // When arriving from batch, checkDocumentReady() ran before this observer
+                    // with activeSessionPageIndex=-1, so lastFreshMultipagePageId was never set.
+                    // Correct that now: if the matched page is the last one and we have no fresh
+                    // marker yet, establish it here and refresh the edit overlay.
+                    if (lastFreshMultipagePageId == null && i == pages.size() - 1 && n > 1) {
+                      lastFreshMultipagePreviewBitmap = curPreview;
+                      lastFreshMultipagePageId = s.id();
+                      try {
+                        if (cropViewModel != null) {
+                          cropViewModel.setLastFreshPageBitmap(curPreview);
+                        }
+                      } catch (Throwable ignore) {
+                        // Best-effort; failure is non-critical
+                      }
+                      updateEditCropOverlayVisibility();
+                    }
                     break;
                   }
                 }
@@ -1214,6 +1232,7 @@ public class ExportFragment extends Fragment {
                                 cropViewModel.setImageBitmap(null);
                                 cropViewModel.setOriginalImageBitmap(null);
                                 cropViewModel.setImageLoaded(false);
+                                cropViewModel.resetShapeStore();
                                 // Also clear pending add flag to avoid unintended re-adding on next
                                 // open
                                 ExportPrefsHelper.clearPendingAddPage(requireContext());
@@ -1249,6 +1268,7 @@ public class ExportFragment extends Fragment {
                 cropViewModel.setImageBitmap(null);
                 cropViewModel.setOriginalImageBitmap(null);
                 cropViewModel.setImageLoaded(false);
+                cropViewModel.resetShapeStore();
                 NavOptions navOptions =
                     new NavOptions.Builder().setPopUpTo(R.id.navigation_camera, true).build();
                 Navigation.findNavController(requireView())
@@ -1361,6 +1381,7 @@ public class ExportFragment extends Fragment {
           cropViewModel.setImageBitmap(null);
           cropViewModel.setOriginalImageBitmap(null);
           cropViewModel.setImageLoaded(false);
+          cropViewModel.resetShapeStore();
           NavOptions navOptions =
               new NavOptions.Builder().setPopUpTo(R.id.navigation_camera, true).build();
           Navigation.findNavController(requireView())
@@ -1955,6 +1976,7 @@ public class ExportFragment extends Fragment {
     cropViewModel.setImageBitmap(null);
     cropViewModel.setOriginalImageBitmap(null);
     cropViewModel.setImageLoaded(false);
+    cropViewModel.resetShapeStore();
     if (exportSessionViewModel != null) exportSessionViewModel.setInitial(null);
     Navigation.findNavController(requireView()).navigate(R.id.navigation_camera);
   }

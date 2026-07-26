@@ -79,4 +79,25 @@ public class CropPolygonState {
   public boolean isSimpleQuad() {
     return topInserted.isEmpty() && rightInserted.isEmpty();
   }
+
+  /** Deep-copies this state so slots / history stacks own independent data. */
+  public CropPolygonState copy() {
+    CropPolygonState out = new CropPolygonState();
+    if (relativeCorners != null) {
+      out.relativeCorners = new float[relativeCorners.length][2];
+      for (int i = 0; i < relativeCorners.length; i++) {
+        out.relativeCorners[i][0] = relativeCorners[i][0];
+        out.relativeCorners[i][1] = relativeCorners[i][1];
+      }
+    }
+    for (float[] p : topInserted) out.topInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : bottomInserted) out.bottomInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : rightInserted) out.rightInserted.add(new float[] {p[0], p[1]});
+    for (float[] p : leftInserted) out.leftInserted.add(new float[] {p[0], p[1]});
+    out.columnSplitIndices.addAll(columnSplitIndices);
+    if (columnWidths != null) {
+      out.columnWidths = columnWidths.clone();
+    }
+    return out;
+  }
 }

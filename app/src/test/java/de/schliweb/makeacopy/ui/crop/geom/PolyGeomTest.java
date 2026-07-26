@@ -143,6 +143,36 @@ public class PolyGeomTest {
     assertEquals(-1, PolyGeom.clockwiseIndexToInternalId(-1, 0, 0, 0, 0));
   }
 
+  // ---------------------------------------------------------------------------
+  // projectOntoLine
+  // ---------------------------------------------------------------------------
+
+  @Test
+  public void projectOntoLine_horizontalLine_pointAbove_projectsToLineY() {
+    // Line: (0,10) → (100,10); point at (50, 0) should project to (50, 10)
+    float[] result = PolyGeom.projectOntoLine(50f, 0f, 0f, 10f, 100f, 10f);
+    assertEquals(50f, result[0], 1e-4f);
+    assertEquals(10f, result[1], 1e-4f);
+  }
+
+  @Test
+  public void projectOntoLine_diagonalLine_projectsCorrectly() {
+    // Line: (0,0) → (4,4); point at (3,1).
+    // t = ((3-0)*4 + (1-0)*4) / (16+16) = (12+4)/32 = 0.5
+    // proj = (0 + 0.5*4, 0 + 0.5*4) = (2, 2)
+    float[] result = PolyGeom.projectOntoLine(3f, 1f, 0f, 0f, 4f, 4f);
+    assertEquals(2f, result[0], 1e-4f);
+    assertEquals(2f, result[1], 1e-4f);
+  }
+
+  @Test
+  public void projectOntoLine_degenerateLine_returnsPointUnchanged() {
+    // A == B → degenerate line; should return P unchanged
+    float[] result = PolyGeom.projectOntoLine(7f, 3f, 5f, 5f, 5f, 5f);
+    assertEquals(7f, result[0], 1e-4f);
+    assertEquals(3f, result[1], 1e-4f);
+  }
+
   @Test
   public void clockwiseIndexToInternalId_2top_2bot_reversesMappingCorrectly() {
     // nTop=2, nRight=0, nBot=2, nLeft=0 → total 8

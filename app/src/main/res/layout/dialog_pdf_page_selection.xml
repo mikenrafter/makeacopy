@@ -1,10 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Full-screen bottom sheet: title + toolbar pinned at top, button row pinned at bottom,
+     content area (progress / grid) expands to fill the remaining height. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingLeft="16dp"
+    android:paddingRight="16dp"
+    android:paddingTop="16dp"
+    android:paddingBottom="8dp">
 
+    <!-- Pinned header -->
     <TextView
         android:id="@+id/dialog_title"
         android:layout_width="match_parent"
@@ -14,7 +20,7 @@
         android:textStyle="bold"
         android:layout_marginBottom="8dp" />
 
-    <!-- Row: Select All / Select Range -->
+    <!-- Batch-only toolbar: Select All / Select Range (hidden in single-select mode) -->
     <LinearLayout
         android:id="@+id/toolbar_row"
         android:layout_width="match_parent"
@@ -42,28 +48,51 @@
 
     </LinearLayout>
 
-    <com.google.android.material.progressindicator.CircularProgressIndicator
-        android:id="@+id/progress_loading"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:indeterminate="true"
-        android:visibility="visible" />
+    <!-- Scrollable content area: fills all space between header and footer -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recycler_pages"
+        <com.google.android.material.progressindicator.CircularProgressIndicator
+            android:id="@+id/progress_loading"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:indeterminate="true"
+            android:visibility="visible" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recycler_pages"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
+    </FrameLayout>
+
+    <!-- Pinned footer: Cancel and Select always visible -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:visibility="gone" />
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
 
-    <!-- OK button — disabled until ≥1 page selected -->
-    <Button
-        android:id="@+id/button_confirm_pages"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:enabled="false"
-        android:text="@string/pdf_confirm_pages"
-        android:visibility="gone" />
+        <Button
+            android:id="@+id/button_cancel_pages"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@android:string/cancel" />
+
+        <Button
+            android:id="@+id/button_confirm_pages"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:enabled="false"
+            android:text="@string/pdf_confirm_pages" />
+
+    </LinearLayout>
 
 </LinearLayout>

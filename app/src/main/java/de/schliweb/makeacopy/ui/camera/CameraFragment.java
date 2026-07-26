@@ -4177,7 +4177,7 @@ public class CameraFragment extends Fragment implements SensorEventListener {
                 ? (skipOcr ? R.id.navigation_export : R.id.navigation_ocr)
                 : R.id.navigation_crop;
         try {
-          Navigation.findNavController(requireView()).navigate(dest);
+          Navigation.findNavController(requireView()).navigate(dest, null, scanFlowNavOptions());
         } catch (IllegalArgumentException | IllegalStateException ignored) {
           // Best-effort; failure is non-critical
         }
@@ -4267,9 +4267,11 @@ public class CameraFragment extends Fragment implements SensorEventListener {
 
   /** Delegates PDF import to {@link PdfImportHelper} with batch support. */
   private void handlePdfImport(Uri pdfUri) {
+    boolean batchMode = batchCaptureActive || (batchQueueViewModel != null && batchQueueViewModel.isBatchActive());
     PdfImportHelper.handlePdfImport(
         this,
         pdfUri,
+        batchMode,
         bitmaps -> {
           if (bitmaps == null || bitmaps.isEmpty()) return;
           if (bitmaps.size() == 1) {

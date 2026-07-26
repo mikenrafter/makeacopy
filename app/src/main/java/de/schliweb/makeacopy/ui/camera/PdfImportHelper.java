@@ -28,13 +28,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import de.schliweb.makeacopy.R;
-import de.schliweb.makeacopy.utils.ui.DialogUtils;
 import de.schliweb.makeacopy.utils.ui.UIUtils;
 import java.io.IOException;
 
@@ -60,16 +60,23 @@ final class PdfImportHelper {
   private PdfImportHelper() {}
 
   /**
-   * Handles PDF import with batch support. For single-page PDFs, renders directly. For multi-page
-   * PDFs, shows a multi-select dialog; the batch callback receives all selected pages.
+   * Handles PDF import. For single-page PDFs, renders directly. For multi-page PDFs, shows a page
+   * selection dialog. When {@code batchMode} is true the dialog allows multi-select; otherwise only
+   * one page can be chosen at a time.
    */
   static void handlePdfImport(
-      @NonNull Fragment fragment, @NonNull Uri pdfUri, @NonNull PdfBatchCallback batchCallback) {
-    handlePdfImportInternal(fragment, pdfUri, batchCallback);
+      @NonNull Fragment fragment,
+      @NonNull Uri pdfUri,
+      boolean batchMode,
+      @NonNull PdfBatchCallback batchCallback) {
+    handlePdfImportInternal(fragment, pdfUri, batchMode, batchCallback);
   }
 
   private static void handlePdfImportInternal(
-      @NonNull Fragment fragment, @NonNull Uri pdfUri, @NonNull PdfBatchCallback batchCallback) {
+      @NonNull Fragment fragment,
+      @NonNull Uri pdfUri,
+      boolean batchMode,
+      @NonNull PdfBatchCallback batchCallback) {
     new Thread(
             () -> {
               ParcelFileDescriptor pfd = null;
@@ -110,12 +117,12 @@ final class PdfImportHelper {
                   runOnUiThread(
                       fragment, () -> batchCallback.onBitmapsReady(java.util.List.of(bitmap)));
                 } else {
-                  // Multiple pages: show multi-select dialog
+                  // Multiple pages: show page selection dialog
                   runOnUiThread(
                       fragment,
                       () ->
                           showPageSelectionDialog(
-                              fragment, pdfUri, pageCount, batchCallback));
+                              fragment, pdfUri, pageCount, batchMode, batchCallback));
                 }
               } catch (IOException | SecurityException e) {
                 Log.e(TAG, "PDF import error", e);
@@ -172,11 +179,12 @@ final class PdfImportHelper {
     return bitmap;
   }
 
-  /** Shows a dialog for selecting pages from a multi-page PDF with thumbnail previews and range support. */
+  /** Shows a dialog for selecting pages from a multi-page PDF with thumbnail previews. */
   private static void showPageSelectionDialog(
       @NonNull Fragment fragment,
       @NonNull Uri pdfUri,
       int pageCount,
+      boolean batchMode,
       @NonNull PdfBatchCallback batchCallback) {
     if (!fragment.isAdded()) return;
 
@@ -190,19 +198,25 @@ final class PdfImportHelper {
     Button selectAllBtn = dialogView.findViewById(R.id.button_select_all);
     Button rangeBtn = dialogView.findViewById(R.id.button_select_range);
     Button confirmBtn = dialogView.findViewById(R.id.button_confirm_pages);
+    Button cancelBtn = dialogView.findViewById(R.id.button_cancel_pages);
 
     recyclerView.setLayoutManager(new GridLayoutManager(fragment.requireContext(), 2));
 
-    AlertDialog dialog =
-        new MaterialAlertDialogBuilder(fragment.requireContext())
-            .setView(dialogView)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create();
-
+    // Full-screen bottom sheet: expanded, non-collapsible, sheet height = MATCH_PARENT.
+    BottomSheetDialog dialog = new BottomSheetDialog(fragment.requireContext());
+    dialog.setContentView(dialogView);
     dialog.setOnShowListener(
-        dlg ->
-            DialogUtils.improveAlertDialogButtonContrastForNight(
-                dialog, fragment.requireContext()));
+        dlg -> {
+          View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+          if (sheet != null) {
+            sheet.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
+            sheet.requestLayout();
+          }
+          BottomSheetBehavior<?> behavior = dialog.getBehavior();
+          behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+          behavior.setSkipCollapsed(true);
+          behavior.setFitToContents(false);
+        });
 
     // Shared mutable selection state (0-indexed page indices)
     Set<Integer> selectedIndices = new HashSet<>();
@@ -211,57 +225,72 @@ final class PdfImportHelper {
         () -> {
           int n = selectedIndices.size();
           confirmBtn.setEnabled(n > 0);
-          confirmBtn.setText(
-              n > 0
-                  ? fragment.getString(R.string.pdf_confirm_pages_n, n)
-                  : fragment.getString(R.string.pdf_confirm_pages));
+          if (batchMode) {
+            confirmBtn.setText(
+                n > 0
+                    ? fragment.getString(R.string.pdf_confirm_pages_n, n)
+                    : fragment.getString(R.string.pdf_confirm_pages));
+          }
         };
 
+    // Array wrapper so the lambda can reference adapter before its local variable is assigned.
+    PdfPageThumbnailAdapter[] adapterRef = new PdfPageThumbnailAdapter[1];
     PdfPageThumbnailAdapter adapter =
         new PdfPageThumbnailAdapter(
             pageCount,
             fragment,
             pageIndex -> {
-              // Toggle selection on tap
-              if (!selectedIndices.remove(pageIndex)) selectedIndices.add(pageIndex);
+              if (batchMode) {
+                // Multi-select: toggle the tapped page
+                if (!selectedIndices.remove(pageIndex)) selectedIndices.add(pageIndex);
+              } else {
+                // Single-select: only one page allowed at a time
+                selectedIndices.clear();
+                selectedIndices.add(pageIndex);
+                if (adapterRef[0] != null) adapterRef[0].notifyDataSetChanged();
+              }
               updateConfirmButton.run();
             });
+    adapterRef[0] = adapter;
     adapter.setSelectionState(selectedIndices);
 
     recyclerView.setAdapter(adapter);
 
-    // Select All / Deselect All
-    selectAllBtn.setOnClickListener(
-        v -> {
-          if (selectedIndices.size() == pageCount) {
-            selectedIndices.clear();
-          } else {
-            for (int i = 0; i < pageCount; i++) selectedIndices.add(i);
-          }
-          adapter.notifyDataSetChanged();
-          updateConfirmButton.run();
-        });
+    // Batch-only toolbar: Select All / Select Range
+    if (batchMode && toolbarRow != null) {
+      selectAllBtn.setOnClickListener(
+          v -> {
+            if (selectedIndices.size() == pageCount) {
+              selectedIndices.clear();
+            } else {
+              for (int i = 0; i < pageCount; i++) selectedIndices.add(i);
+            }
+            adapter.notifyDataSetChanged();
+            updateConfirmButton.run();
+          });
 
-    // Select Range via text input
-    rangeBtn.setOnClickListener(
-        v -> {
-          EditText input = new EditText(fragment.requireContext());
-          input.setHint(R.string.pdf_range_hint);
-          new MaterialAlertDialogBuilder(fragment.requireContext())
-              .setTitle(R.string.pdf_select_range)
-              .setView(input)
-              .setPositiveButton(
-                  android.R.string.ok,
-                  (d, w) -> {
-                    List<Integer> parsed =
-                        PdfRangeParser.parse(input.getText().toString(), pageCount);
-                    selectedIndices.addAll(parsed);
-                    adapter.notifyDataSetChanged();
-                    updateConfirmButton.run();
-                  })
-              .setNegativeButton(android.R.string.cancel, null)
-              .show();
-        });
+      rangeBtn.setOnClickListener(
+          v -> {
+            EditText input = new EditText(fragment.requireContext());
+            input.setHint(R.string.pdf_range_hint);
+            new MaterialAlertDialogBuilder(fragment.requireContext())
+                .setTitle(R.string.pdf_select_range)
+                .setView(input)
+                .setPositiveButton(
+                    android.R.string.ok,
+                    (d, w) -> {
+                      List<Integer> parsed =
+                          PdfRangeParser.parse(input.getText().toString(), pageCount);
+                      selectedIndices.addAll(parsed);
+                      adapter.notifyDataSetChanged();
+                      updateConfirmButton.run();
+                    })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+          });
+    }
+
+    cancelBtn.setOnClickListener(v -> dialog.dismiss());
 
     // Confirm: render selected pages and deliver batch
     confirmBtn.setOnClickListener(
@@ -292,14 +321,14 @@ final class PdfImportHelper {
                   runOnUiThread(fragment, () -> adapter.setThumbnail(pageIndex, thumbnail));
                 }
 
-                // Hide progress bar; show RecyclerView, toolbar, confirm button
+                // Hide progress; show grid and (in batch mode) the toolbar
                 runOnUiThread(
                     fragment,
                     () -> {
                       if (progressBar != null) progressBar.setVisibility(View.GONE);
                       recyclerView.setVisibility(View.VISIBLE);
-                      if (toolbarRow != null) toolbarRow.setVisibility(View.VISIBLE);
-                      if (confirmBtn != null) confirmBtn.setVisibility(View.VISIBLE);
+                      if (batchMode && toolbarRow != null)
+                        toolbarRow.setVisibility(View.VISIBLE);
                     });
               } catch (IOException e) {
                 Log.e(TAG, "PDF thumbnail loading error", e);

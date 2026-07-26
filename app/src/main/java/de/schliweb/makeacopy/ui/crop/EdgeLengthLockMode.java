@@ -26,5 +26,10 @@ public enum EdgeLengthLockMode {
    * Lock the vertical (left and right) edge lengths. Dragging a corner is constrained to a
    * circle centred on its vertical neighbour.
    */
-  LOCK_VERTICAL
+  LOCK_VERTICAL,
+  /**
+   * Freeform edge drag: edge midpoint handles translate both endpoints freely in 2D (no
+   * rail/scale direction detection). Applies to outer and inner edges. Corner drag is unconstrained.
+   */
+  FREEFORM
 }

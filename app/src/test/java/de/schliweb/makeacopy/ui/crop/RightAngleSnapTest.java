@@ -200,4 +200,60 @@ public class RightAngleSnapTest {
     assertEquals(a.prevEdgeSnapped, b.prevEdgeSnapped);
     assertEquals(a.nextEdgeSnapped, b.nextEdgeSnapped);
   }
+
+  // ---------------------------------------------------------------------
+  // n=6 polygon tests
+  // ---------------------------------------------------------------------
+
+  /**
+   * A convex hexagon with vertices arranged so that some edges are near-axis and some are not.
+   * Vertices in CW order:
+   *   0=(100,100) 1=(500,100) 2=(600,300) 3=(500,500) 4=(100,500) 5=(0,300)
+   */
+  private static Pt[] hexQuad() {
+    return new Pt[] {
+      Pt.of(100, 100),
+      Pt.of(500, 100),
+      Pt.of(600, 300),
+      Pt.of(500, 500),
+      Pt.of(100, 500),
+      Pt.of(0,   300),
+    };
+  }
+
+  @Test
+  public void evaluate_n6_noSnapFarAway() {
+    // Move vertex 2 of the hexagon significantly off-axis (30° from both H and V).
+    // No snap should engage.
+    Pt[] h = hexQuad();
+    // Vertex 2 sits between vertex 1 and 3. Move it far off (well beyond 3° threshold).
+    double newX = 680;
+    double newY = 350; // ~30° off both axes relative to neighbours
+    // Verify > 3° to both neighbours:
+    // prev = vertex 1 (500,100), next = vertex 3 (500,500)
+    // Edge prev→moving: dx=180, dy=250 → atan(250/180)≈54° from horiz → min(54,36)=36° > 3°
+    // Edge moving→next: dx=-180, dy=150 → atan(150/180)≈39.8° → min(39.8,50.2)=39.8° > 3°
+    Result r = RightAngleSnap.evaluate(h, 2, newX, newY, false, false);
+
+    assertFalse("prev edge must not snap far from axis", r.prevEdgeSnapped);
+    assertFalse("next edge must not snap far from axis", r.nextEdgeSnapped);
+    assertEquals(newX, r.x, EPS);
+    assertEquals(newY, r.y, EPS);
+  }
+
+  @Test
+  public void evaluate_n6_snapsToAxis() {
+    // Move vertex 1 of the hexagon so that the top edge (0→1) is nearly horizontal.
+    Pt[] h = hexQuad();
+    // Vertex 0 is at (100,100). Move vertex 1 to (500, 100 + small tilt).
+    double newX = 500;
+    double newY = 100 + dyForAngleDeg(400, 0.8); // 0.8° tilt — within SNAP_ENTER_DEG (1.5°)
+
+    Result r = RightAngleSnap.evaluate(h, 1, newX, newY, false, false);
+
+    // The prev edge (0→1) should snap to horizontal, moving vertex 1's y to 100.
+    assertTrue("prev edge (top) should snap to horizontal", r.prevEdgeSnapped);
+    assertEquals(100.0, r.y, EPS);
+    assertEquals(newX, r.x, EPS);
+  }
 }

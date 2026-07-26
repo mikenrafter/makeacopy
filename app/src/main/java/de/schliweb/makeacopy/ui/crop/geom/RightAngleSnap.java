@@ -85,8 +85,10 @@ public final class RightAngleSnap {
   /**
    * Evaluates the snap for a single corner-drag step.
    *
-   * @param corners the current 4 corners in cyclic order (the array is not modified)
-   * @param movingIndex index of the corner being moved (0..3)
+   * <p>Supports arbitrary n-vertex polygons (n ≥ 3).
+   *
+   * @param corners the current corners in cyclic order (the array is not modified); length n ≥ 3
+   * @param movingIndex index of the corner being moved (0..n-1)
    * @param newX desired new x of the moving corner (already clamped, in view px)
    * @param newY desired new y of the moving corner
    * @param prevEdgeActive previous snap state for the prev edge (corner-1, corner)
@@ -100,15 +102,16 @@ public final class RightAngleSnap {
       double newY,
       boolean prevEdgeActive,
       boolean nextEdgeActive) {
-    if (corners == null || corners.length != 4) {
+    if (corners == null || corners.length == 0) {
       return new Result(newX, newY, false, false);
     }
-    if (movingIndex < 0 || movingIndex >= 4) {
+    final int n = corners.length;
+    if (movingIndex < 0 || movingIndex >= n) {
       return new Result(newX, newY, prevEdgeActive, nextEdgeActive);
     }
 
-    final int prev = (movingIndex + 3) & 3;
-    final int next = (movingIndex + 1) & 3;
+    final int prev = (movingIndex + n - 1) % n;
+    final int next = (movingIndex + 1) % n;
     final Pt prevFixed = corners[prev];
     final Pt nextFixed = corners[next];
 
@@ -145,10 +148,10 @@ public final class RightAngleSnap {
       cy = p[1];
     }
 
-    // Convexity / self-intersection guard. If the snap candidate breaks the quad, discard it.
+    // Convexity / self-intersection guard. If the snap candidate breaks the polygon, discard it.
     if (prevDec.active || nextDec.active) {
-      Pt[] cand = new Pt[4];
-      for (int i = 0; i < 4; i++) cand[i] = corners[i];
+      Pt[] cand = new Pt[n];
+      for (int i = 0; i < n; i++) cand[i] = corners[i];
       cand[movingIndex] = new Pt(cx, cy);
       if (!isSimpleConvexQuad(cand)) {
         // discard snap, but state bits also reset because the geometry forbids it
@@ -225,26 +228,17 @@ public final class RightAngleSnap {
   }
 
   /**
-   * Validates that the 4 points (in cyclic order) form a simple convex quadrilateral, i.e. all
-   * cross-products of successive edges have the same sign and there is no self-intersection.
+   * Validates that the points (in cyclic order) form a simple convex polygon. Supports any n ≥ 3.
+   * Delegates to {@link PolyGeom#isSimpleConvex}.
    */
   static boolean isSimpleConvexQuad(Pt[] q) {
-    if (q == null || q.length != 4) return false;
-    int sign = 0;
-    for (int i = 0; i < 4; i++) {
-      Pt a = q[i];
-      Pt b = q[(i + 1) & 3];
-      Pt c = q[(i + 2) & 3];
-      double cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-      if (cross == 0.0) {
-        // collinear triple → degenerate
-        return false;
-      }
-      int s = cross > 0 ? 1 : -1;
-      if (sign == 0) sign = s;
-      else if (sign != s) return false;
+    if (q == null || q.length < 3) return false;
+    int n = q.length;
+    double[] xs = new double[n], ys = new double[n];
+    for (int i = 0; i < n; i++) {
+      xs[i] = q[i].x;
+      ys[i] = q[i].y;
     }
-    // Convex with consistent orientation implies simple (no self-intersection) for a quad.
-    return true;
+    return PolyGeom.isSimpleConvex(xs, ys, n);
   }
 }

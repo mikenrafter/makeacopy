@@ -32,6 +32,16 @@
             app:trackThickness="2dp"
             android:visibility="visible" />
 
+        <CheckBox
+            android:id="@+id/page_selected_check"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="4dp"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/page_number_badge"
             android:layout_width="wrap_content"

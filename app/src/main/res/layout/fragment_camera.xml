@@ -307,6 +307,56 @@
             app:layout_constraintBottom_toBottomOf="@id/camera_actions_row"
             app:layout_constraintStart_toStartOf="parent"/>
 
+    <!-- Batch capture strip: visible only when batch capture mode is active -->
+    <LinearLayout
+            android:id="@+id/batch_capture_strip"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="?attr/colorSurfaceContainer"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="4dp"
+            android:visibility="gone"
+            android:elevation="4dp"
+            app:layout_constraintBottom_toTopOf="@id/scan_button_container"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
+
+        <TextView
+                android:id="@+id/text_batch_capture_count"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textSize="14sp"
+                android:text="@string/batch_capture_count_zero"/>
+
+        <Button
+                android:id="@+id/button_start_cropping"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/batch_start_cropping"
+                android:enabled="false"/>
+
+    </LinearLayout>
+
+    <!-- Session chip: shown when a batch session has accumulated pages (tap to go to Export) -->
+    <com.google.android.material.chip.Chip
+            android:id="@+id/chip_session_pages"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:visibility="gone"
+            android:text="@string/session_pages_chip"
+            app:layout_constraintBottom_toTopOf="@id/batch_capture_strip"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"/>
+
     <!-- Scan buttons -->
     <LinearLayout
             android:id="@+id/scan_button_container"
@@ -323,6 +373,18 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent">
+
+        <!-- Batch capture toggle -->
+        <ImageButton
+                android:id="@+id/button_batch_capture"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="8dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/batch_capture_mode"
+                android:src="@drawable/ic_document"
+                app:tint="?attr/colorControlNormal"
+                app:tooltipText="@string/batch_capture_mode"/>
 
         <!-- Flash -->
         <ImageButton

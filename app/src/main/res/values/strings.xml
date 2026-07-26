@@ -135,6 +135,26 @@
     <string name="pick_image_cd">Load existing image</string>
     <!-- Multipage Export (v1 increment) -->
     <string name="add_another_page">Add page</string>
+    <string name="capture_next">Capture next</string>
+    <string name="session_pages_chip">%1$d page(s) — Export ›</string>
+    <!-- Batch capture mode (book scanning shoot-first) -->
+    <string name="batch_capture_mode">Batch capture</string>
+    <string name="batch_capture_count_zero">No captures yet</string>
+    <string name="batch_capture_count">%1$d captured</string>
+    <string name="batch_start_cropping">Start cropping</string>
+    <string name="batch_capture_discard_title">Discard captures?</string>
+    <string name="batch_capture_discard_message">%1$d captured images will be discarded. Continue?</string>
+
+    <!-- Photo picker multi-select sort options -->
+    <string name="sort_images_title">Sort images</string>
+    <string name="sort_newest_first">Newest first (recommended)</string>
+    <string name="sort_oldest_first">Oldest first</string>
+    <string name="sort_selection_order">Keep selection order</string>
+
+    <string name="pdf_select_range">Enter range…</string>
+    <string name="pdf_range_hint">e.g. 1–3, 5, 7–9</string>
+    <string name="pdf_confirm_pages">OK</string>
+    <string name="pdf_confirm_pages_n">OK (%1$d pages)</string>
     <string name="clear_all_pages">Clear all</string>
     <string name="remove_this_page">Remove this page</string>
     <string name="multipage_not_implemented">Multi-page export not implemented yet</string>
@@ -555,6 +575,9 @@
     <string name="crop_snap_toggle_off" tools:ignore="MissingTranslation">Right-angle snap off</string>
     <!-- Crop controls toolbar: content descriptions for the 5 new buttons -->
     <string name="crop_edge_lock_cd" tools:ignore="MissingTranslation">Toggle edge-length lock</string>
+    <string name="crop_edge_freeform_cd" tools:ignore="MissingTranslation">Freeform edge drag</string>
+    <string name="toast_edge_freeform_on" tools:ignore="MissingTranslation">Edge drag: freeform</string>
+    <string name="toast_edge_freeform_off" tools:ignore="MissingTranslation">Edge drag: rail/scale</string>
     <string name="crop_add_vertex_cd" tools:ignore="MissingTranslation">Add vertex mode</string>
     <string name="crop_remove_vertex_cd" tools:ignore="MissingTranslation">Remove vertex mode</string>
     <string name="crop_scale_edges_cd" tools:ignore="MissingTranslation">Scale edges mode</string>

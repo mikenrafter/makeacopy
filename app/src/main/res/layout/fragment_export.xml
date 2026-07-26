@@ -161,6 +161,20 @@
                 app:tooltipText="@string/add_another_page"
                 android:background="?attr/selectableItemBackgroundBorderless"/>
 
+        <ImageButton
+                android:id="@+id/button_capture_next"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:padding="8dp"
+                android:contentDescription="@string/capture_next"
+                android:src="@drawable/ic_image"
+                app:tint="?attr/colorControlNormal"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                app:tooltipText="@string/capture_next"
+                android:background="?attr/selectableItemBackgroundBorderless"/>
+
         <!-- Library actions icon placed to the left of the trash icon -->
         <ImageButton
                 android:id="@+id/button_library_actions"

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <!-- 4-directional arrow: freeform 2D edge translation -->
+  <path android:fillColor="@android:color/black"
+      android:pathData="M10,9H7.83l2.12-2.12-1.41-1.42L4,10l4.54,4.54 1.41-1.41L7.83,11H10V9zM17.17,11l-2.12-2.12 1.41-1.41L21,12l-4.54,4.54-1.41-1.41L17.17,13H15v-2h2.17zM13,7.83l-2.12,2.12-1.41-1.41L14,4l4.54,4.54-1.42,1.41L15,7.83V10h-2V7.83zM11,16.17l2.12-2.12 1.41,1.41L10,20l-4.54-4.54 1.41-1.41L9,16.17V14h2v2.17z"/>
+</vector>

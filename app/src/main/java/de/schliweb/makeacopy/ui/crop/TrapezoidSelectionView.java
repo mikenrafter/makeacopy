@@ -562,10 +562,6 @@ public class TrapezoidSelectionView extends View {
   private float subSegRailBX, subSegRailBY;         // rail direction for sub-segment endpoint B
   private float innerEdgeNormX, innerEdgeNormY;     // unit normal of the active inner edge
 
-  // Parallelogram-mode snapshot at ACTION_DOWN for corner drag
-  private final float[] parallelAnchorXs = new float[4];
-  private final float[] parallelAnchorYs = new float[4];
-
   // Direction-detection for inner/sub-segment edge drag in STANDARD mode
   private static final float EDGE_DIR_THRESHOLD_DP = 6f;
   private static final int EDGE_DRAG_UNKNOWN = 0;
@@ -740,6 +736,38 @@ public class TrapezoidSelectionView extends View {
   public void clearHistory() {
     undoStack.clear();
     redoStack.clear();
+    notifyHistoryChanged();
+  }
+
+  /**
+   * Snapshot of undo/redo stacks for a crop-shape slot. Entries are already independent
+   * {@link CropPolygonState} copies (pushed via {@link #getPolygonState()}).
+   */
+  public static final class HistorySnapshot {
+    public final java.util.ArrayDeque<CropPolygonState> undo;
+    public final java.util.ArrayDeque<CropPolygonState> redo;
+
+    public HistorySnapshot(
+        java.util.ArrayDeque<CropPolygonState> undo, java.util.ArrayDeque<CropPolygonState> redo) {
+      this.undo = undo;
+      this.redo = redo;
+    }
+  }
+
+  /** Exports the current undo/redo stacks (shallow copy of the deques; states are not mutated). */
+  @NonNull
+  public HistorySnapshot exportHistory() {
+    return new HistorySnapshot(new java.util.ArrayDeque<>(undoStack), new java.util.ArrayDeque<>(redoStack));
+  }
+
+  /** Replaces the in-view undo/redo stacks with {@code snap} (or clears them if {@code null}). */
+  public void importHistory(@Nullable HistorySnapshot snap) {
+    undoStack.clear();
+    redoStack.clear();
+    if (snap != null) {
+      undoStack.addAll(snap.undo);
+      redoStack.addAll(snap.redo);
+    }
     notifyHistoryChanged();
   }
 
@@ -1380,6 +1408,142 @@ public class TrapezoidSelectionView extends View {
     }
 
     return new float[] {(float) r.x, (float) r.y};
+  }
+
+  /**
+   * Soft-snaps a corner drag so an adjacent edge matches the angle of its opposing edge (see
+   * {@link de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap}). Active only in {@link
+   * AngleSnapMode#PARALLELOGRAM}. Reuses {@link #edgeSnapActive} / highlight / haptic patterns from
+   * right-angle snap.
+   */
+  private float[] applyParallelogramSnap(int movingIndex, float x, float y) {
+    if (angleSnapMode != AngleSnapMode.PARALLELOGRAM) {
+      return new float[] {x, y};
+    }
+    if (movingIndex < 0 || movingIndex >= 4 || corners == null) {
+      return new float[] {x, y};
+    }
+
+    final int prevEdge = (movingIndex + 3) & 3;
+    final int nextEdge = movingIndex;
+    final boolean wasPrev = edgeSnapActive[prevEdge];
+    final boolean wasNext = edgeSnapActive[nextEdge];
+
+    de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.Pt[] pts =
+        new de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.Pt[4];
+    for (int i = 0; i < 4; i++) {
+      pts[i] =
+          new de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.Pt(
+              corners[i].x, corners[i].y);
+    }
+    de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.Result r =
+        de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.evaluateCorner(
+            pts, movingIndex, x, y, wasPrev, wasNext);
+
+    edgeSnapActive[prevEdge] = r.prevEdgeSnapped;
+    edgeSnapActive[nextEdge] = r.nextEdgeSnapped;
+
+    boolean engagedPrev = !wasPrev && r.prevEdgeSnapped;
+    boolean engagedNext = !wasNext && r.nextEdgeSnapped;
+    if (engagedPrev) snapHighlightEdgeIndex = prevEdge;
+    else if (engagedNext) snapHighlightEdgeIndex = nextEdge;
+    else if (r.prevEdgeSnapped) snapHighlightEdgeIndex = prevEdge;
+    else if (r.nextEdgeSnapped) snapHighlightEdgeIndex = nextEdge;
+    else snapHighlightEdgeIndex = -1;
+
+    if (engagedPrev || engagedNext) {
+      try {
+        performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
+      } catch (Throwable ignore) {
+        // Best-effort haptic feedback only.
+      }
+      if (de.schliweb.makeacopy.utils.infra.FeatureFlags.isA11yGuidanceEnabled()) {
+        try {
+          de.schliweb.makeacopy.utils.ui.A11yUtils.announce(
+              this, getContext().getString(R.string.crop_snap_engaged));
+        } catch (Throwable ignore) {
+          // Best-effort accessibility announcement.
+        }
+      }
+    }
+
+    return new float[] {(float) r.x, (float) r.y};
+  }
+
+  /**
+   * Hard-reorients outer edge {@code edgeIndex} to match its opposing edge's angle (parallelogram
+   * mode). Preserves midpoint and length; rejects the reorientation if the quad would become
+   * invalid.
+   */
+  private void orientActiveEdgeParallelToOpposite(int edgeIndex) {
+    if (angleSnapMode != AngleSnapMode.PARALLELOGRAM || corners == null) return;
+    if (edgeIndex < 0 || edgeIndex > 3) return;
+    float[] xs = new float[] {corners[0].x, corners[1].x, corners[2].x, corners[3].x};
+    float[] ys = new float[] {corners[0].y, corners[1].y, corners[2].y, corners[3].y};
+    if (!de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.orientEdgeParallelToOpposite(
+        xs, ys, edgeIndex)) {
+      return;
+    }
+    if (!CropEdgeGeometry.isQuadValid(xs, ys)) {
+      return;
+    }
+    int a = edgeIndex;
+    int b = (edgeIndex + 1) % 4;
+    updateCorner(a, xs[a], ys[a]);
+    updateCorner(b, xs[b], ys[b]);
+    snapHighlightEdgeIndex = edgeIndex;
+  }
+
+  /**
+   * Returns all polygon vertices in clockwise draw order (mirrors the path traversal in onDraw).
+   *
+   * <p>Order: corners[0], topInserted[0..n], corners[1], rightInserted[0..n], corners[2],
+   * bottomInserted[n..0] (reversed), corners[3], leftInserted[n..0] (reversed).
+   *
+   * @return array of [x, y] pairs, one per vertex; never null
+   */
+  float[][] getClockwiseVertices() {
+    int w = getWidth(), h = getHeight();
+    int nTop = topInserted.size(), nRight = rightInserted.size();
+    int nBot = bottomInserted.size(), nLeft = leftInserted.size();
+    int total = 4 + nTop + nRight + nBot + nLeft;
+    float[][] v = new float[total][2];
+    int idx = 0;
+    v[idx++] = new float[]{corners[0].x, corners[0].y};
+    for (float[] rel : topInserted) {
+      PointF p = relativeToAbsolute(rel[0], rel[1], w, h);
+      v[idx++] = new float[]{p.x, p.y};
+    }
+    v[idx++] = new float[]{corners[1].x, corners[1].y};
+    for (float[] rel : rightInserted) {
+      PointF p = relativeToAbsolute(rel[0], rel[1], w, h);
+      v[idx++] = new float[]{p.x, p.y};
+    }
+    v[idx++] = new float[]{corners[2].x, corners[2].y};
+    for (int k = nBot - 1; k >= 0; k--) {
+      PointF p = relativeToAbsolute(bottomInserted.get(k)[0], bottomInserted.get(k)[1], w, h);
+      v[idx++] = new float[]{p.x, p.y};
+    }
+    v[idx++] = new float[]{corners[3].x, corners[3].y};
+    for (int k = nLeft - 1; k >= 0; k--) {
+      PointF p = relativeToAbsolute(leftInserted.get(k)[0], leftInserted.get(k)[1], w, h);
+      v[idx++] = new float[]{p.x, p.y};
+    }
+    return v;
+  }
+
+  /**
+   * Maps a clockwise polygon index (as returned by {@link #getClockwiseVertices()}) back to the
+   * internal vertex ID used by TrapezoidSelectionView.
+   *
+   * <p>Internal IDs: 0-3 = outer corners, 100+i = topInserted[i], 200+i = bottomInserted[i],
+   * 300+j = rightInserted[j], 400+j = leftInserted[j].
+   *
+   * @return internal vertex ID, or -1 if cwIdx is out of range
+   */
+  int clockwiseIndexToInternalId(int cwIdx) {
+    return de.schliweb.makeacopy.ui.crop.geom.PolyGeom.clockwiseIndexToInternalId(
+        cwIdx, topInserted.size(), rightInserted.size(), bottomInserted.size(), leftInserted.size());
   }
 
   /** Resets all snap state. Called on pointer-up / cancel to avoid stale highlights. */
@@ -2693,13 +2857,25 @@ public class TrapezoidSelectionView extends View {
     // Draw the trapezoid outline
     canvas.drawPath(drawPath, trapezoidPaint);
 
+    // True whenever any drag type that shows a magnifier is active.
+    final boolean anyDragActive = isDraggingWithMagnifier
+        || activeEdgeIndex != -1
+        || activeInsertedVertexId >= 0
+        || activeScaleEdgeId >= 0
+        || activeSubSegEdge >= 0;
+    // True whenever an edge (not a vertex) is being dragged — suppresses all vertex circles.
+    final boolean anyEdgeDragActive = activeEdgeIndex != -1 || activeScaleEdgeId >= 0 || activeSubSegEdge >= 0;
+
     // Draw inner grid lines for inserted vertices (no-op when no vertices exist).
     if (!topInserted.isEmpty() || !rightInserted.isEmpty()) {
       drawInnerGridLines(canvas);
     }
 
+    final boolean freeformEdge = (edgeLengthLockMode == EdgeLengthLockMode.FREEFORM);
+
     // Guide line: show locked drag direction once edgeDragMode is determined.
-    if (edgeDragMode != EDGE_DRAG_UNKNOWN && edgeGuideLinePaint != null
+    // Suppressed in freeform mode since there is no rail/perp constraint to visualise.
+    if (edgeDragMode != EDGE_DRAG_UNKNOWN && !freeformEdge && edgeGuideLinePaint != null
         && (activeEdgeIndex != -1 || activeScaleEdgeId >= 100 || activeSubSegEdge >= 0)) {
       float midX, midY, dirX, dirY;
       if (activeEdgeIndex != -1) {
@@ -2728,14 +2904,20 @@ public class TrapezoidSelectionView extends View {
       for (int i = 0; i < topInserted.size() && i < bottomInserted.size(); i++) {
         PointF tp = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], ivw, ivh);
         PointF bp = relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], ivw, ivh);
-        canvas.drawCircle(tp.x, tp.y, CORNER_RADIUS, activeInsertedVertexId == 100 + i ? activePaint : edgeHandlePaint);
-        canvas.drawCircle(bp.x, bp.y, CORNER_RADIUS, activeInsertedVertexId == 200 + i ? activePaint : edgeHandlePaint);
+        if (anyEdgeDragActive) continue;
+        if (!(anyDragActive && activeInsertedVertexId == 100 + i))
+          canvas.drawCircle(tp.x, tp.y, CORNER_RADIUS, activeInsertedVertexId == 100 + i ? activePaint : edgeHandlePaint);
+        if (!(anyDragActive && activeInsertedVertexId == 200 + i))
+          canvas.drawCircle(bp.x, bp.y, CORNER_RADIUS, activeInsertedVertexId == 200 + i ? activePaint : edgeHandlePaint);
       }
       for (int j = 0; j < rightInserted.size() && j < leftInserted.size(); j++) {
         PointF rp = relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], ivw, ivh);
         PointF lp = relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], ivw, ivh);
-        canvas.drawCircle(rp.x, rp.y, CORNER_RADIUS, activeInsertedVertexId == 300 + j ? activePaint : edgeHandlePaint);
-        canvas.drawCircle(lp.x, lp.y, CORNER_RADIUS, activeInsertedVertexId == 400 + j ? activePaint : edgeHandlePaint);
+        if (anyEdgeDragActive) continue;
+        if (!(anyDragActive && activeInsertedVertexId == 300 + j))
+          canvas.drawCircle(rp.x, rp.y, CORNER_RADIUS, activeInsertedVertexId == 300 + j ? activePaint : edgeHandlePaint);
+        if (!(anyDragActive && activeInsertedVertexId == 400 + j))
+          canvas.drawCircle(lp.x, lp.y, CORNER_RADIUS, activeInsertedVertexId == 400 + j ? activePaint : edgeHandlePaint);
       }
     }
 
@@ -2879,12 +3061,10 @@ public class TrapezoidSelectionView extends View {
     // Draw the corner handles (skip in COLUMNAR_SPLIT mode)
     if (interactionMode != CropInteractionMode.COLUMNAR_SPLIT) {
       for (int i = 0; i < 4; i++) {
-        // While the magnifier is active, do not draw the active corner as a yellow filled circle.
-        if (isDraggingWithMagnifier && i == activeCornerIndex) {
-          // Skip drawing the active handle to avoid a yellow circle in the magnifier; the white
-          // crosshair suffices.
-          continue;
-        }
+        // Skip the active corner during corner-drag (crosshair replaces it).
+        if (isDraggingWithMagnifier && i == activeCornerIndex) continue;
+        // Skip all corner circles during any edge-drag; crosshairs replace the endpoints.
+        if (anyEdgeDragActive) continue;
         Paint paint = (i == activeCornerIndex) ? activePaint : cornerPaint;
         canvas.drawCircle(corners[i].x, corners[i].y, CORNER_RADIUS, paint);
       }
@@ -2898,39 +3078,96 @@ public class TrapezoidSelectionView extends View {
       crosshairPaint.setStrokeWidth(3f);
       crosshairPaint.setShadowLayer(4f, 0f, 0f, Color.BLACK);
       float len = CORNER_RADIUS + 20f;
-      // Horizontal line
       canvas.drawLine(cx - len, cy, cx + len, cy, crosshairPaint);
-      // Vertical line
       canvas.drawLine(cx, cy - len, cx, cy + len, crosshairPaint);
     }
 
-    // Draw corner indices (avoid in COLUMNAR_SPLIT mode; avoid active corner digit with magnifier)
-    if (interactionMode != CropInteractionMode.COLUMNAR_SPLIT) {
+    // Crosshair at active inserted vertex while dragging (mirrors corner crosshair above).
+    if (activeInsertedVertexId >= 0) {
+      int cxw = getWidth(), cxh = getHeight();
+      if (cxw > 0 && cxh > 0) {
+        float[] ivData = null;
+        int ivId = activeInsertedVertexId;
+        if (ivId >= 100 && ivId < 200) {
+          int i = ivId - 100;
+          if (i < topInserted.size()) ivData = topInserted.get(i);
+        } else if (ivId >= 200 && ivId < 300) {
+          int i = ivId - 200;
+          if (i < bottomInserted.size()) ivData = bottomInserted.get(i);
+        } else if (ivId >= 300 && ivId < 400) {
+          int j = ivId - 300;
+          if (j < rightInserted.size()) ivData = rightInserted.get(j);
+        } else if (ivId >= 400) {
+          int j = ivId - 400;
+          if (j < leftInserted.size()) ivData = leftInserted.get(j);
+        }
+        if (ivData != null) {
+          PointF ivPt = relativeToAbsolute(ivData[0], ivData[1], cxw, cxh);
+          crosshairPaint.setColor(Color.WHITE);
+          crosshairPaint.setStrokeWidth(3f);
+          crosshairPaint.setShadowLayer(4f, 0f, 0f, Color.BLACK);
+          float len = CORNER_RADIUS + 20f;
+          canvas.drawLine(ivPt.x - len, ivPt.y, ivPt.x + len, ivPt.y, crosshairPaint);
+          canvas.drawLine(ivPt.x, ivPt.y - len, ivPt.x, ivPt.y + len, crosshairPaint);
+        }
+      }
+    }
+
+    // Crosshairs at both endpoints of the active outer edge during edge drag.
+    if (activeEdgeIndex != -1) {
+      int ea = activeEdgeIndex, eb = (activeEdgeIndex + 1) % 4;
+      crosshairPaint.setColor(Color.WHITE);
+      crosshairPaint.setStrokeWidth(3f);
+      crosshairPaint.setShadowLayer(4f, 0f, 0f, Color.BLACK);
+      float len = CORNER_RADIUS + 20f;
+      float cax = corners[ea].x, cay = corners[ea].y;
+      canvas.drawLine(cax - len, cay, cax + len, cay, crosshairPaint);
+      canvas.drawLine(cax, cay - len, cax, cay + len, crosshairPaint);
+      float cbx = corners[eb].x, cby = corners[eb].y;
+      canvas.drawLine(cbx - len, cby, cbx + len, cby, crosshairPaint);
+      canvas.drawLine(cbx, cby - len, cbx, cby + len, crosshairPaint);
+    }
+
+    // Crosshairs at both endpoints of the active inner edge during inner-edge midpoint drag.
+    if (activeScaleEdgeId >= 100) {
+      int inw = getWidth(), inh = getHeight();
+      float[] ptA = null, ptB = null;
+      if (activeScaleEdgeId >= 100 && activeScaleEdgeId < 200) {
+        int i = activeScaleEdgeId - 100;
+        if (i < topInserted.size() && i < bottomInserted.size() && inw > 0 && inh > 0) {
+          PointF a = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], inw, inh);
+          PointF b = relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], inw, inh);
+          ptA = new float[]{a.x, a.y}; ptB = new float[]{b.x, b.y};
+        }
+      } else if (activeScaleEdgeId >= 200 && activeScaleEdgeId < 500) {
+        int j = activeScaleEdgeId - 200;
+        if (j < rightInserted.size() && j < leftInserted.size() && inw > 0 && inh > 0) {
+          PointF a = relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], inw, inh);
+          PointF b = relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], inw, inh);
+          ptA = new float[]{a.x, a.y}; ptB = new float[]{b.x, b.y};
+        }
+      }
+      if (ptA != null && ptB != null) {
+        crosshairPaint.setColor(Color.WHITE);
+        crosshairPaint.setStrokeWidth(3f);
+        crosshairPaint.setShadowLayer(4f, 0f, 0f, Color.BLACK);
+        float len = CORNER_RADIUS + 20f;
+        canvas.drawLine(ptA[0] - len, ptA[1], ptA[0] + len, ptA[1], crosshairPaint);
+        canvas.drawLine(ptA[0], ptA[1] - len, ptA[0], ptA[1] + len, crosshairPaint);
+        canvas.drawLine(ptB[0] - len, ptB[1], ptB[0] + len, ptB[1], crosshairPaint);
+        canvas.drawLine(ptB[0], ptB[1] - len, ptB[0], ptB[1] + len, crosshairPaint);
+      }
+    }
+
+    // Draw corner indices (avoid in COLUMNAR_SPLIT mode; suppress all labels during any drag
+    // so they don't clutter the magnifier view).
+    if (interactionMode != CropInteractionMode.COLUMNAR_SPLIT && !anyDragActive) {
       indexTextPaint.setColor(Color.WHITE);
       indexTextPaint.setTextSize(40);
       indexTextPaint.setTextAlign(Paint.Align.CENTER);
-      for (int i = 0; i < 4; i++) {
-        if (isDraggingWithMagnifier && i == activeCornerIndex) {
-          continue; // skip active corner digit to keep the loupe clean (only white crosshair visible)
-        }
-        canvas.drawText(String.valueOf(i), corners[i].x, corners[i].y + 15, indexTextPaint);
-      }
-      // B2: Draw vertex numbers for inserted vertices (indices 4, 5, 6, …)
-      if (!topInserted.isEmpty() || !rightInserted.isEmpty()) {
-        int vidx = 4;
-        int vnw = getWidth(), vnh = getHeight();
-        for (int i = 0; i < topInserted.size() && i < bottomInserted.size(); i++) {
-          PointF tp = relativeToAbsolute(topInserted.get(i)[0], topInserted.get(i)[1], vnw, vnh);
-          PointF bp = relativeToAbsolute(bottomInserted.get(i)[0], bottomInserted.get(i)[1], vnw, vnh);
-          canvas.drawText(String.valueOf(vidx++), tp.x, tp.y + 15, indexTextPaint);
-          canvas.drawText(String.valueOf(vidx++), bp.x, bp.y + 15, indexTextPaint);
-        }
-        for (int j = 0; j < rightInserted.size() && j < leftInserted.size(); j++) {
-          PointF rp = relativeToAbsolute(rightInserted.get(j)[0], rightInserted.get(j)[1], vnw, vnh);
-          PointF lp = relativeToAbsolute(leftInserted.get(j)[0], leftInserted.get(j)[1], vnw, vnh);
-          canvas.drawText(String.valueOf(vidx++), rp.x, rp.y + 15, indexTextPaint);
-          canvas.drawText(String.valueOf(vidx++), lp.x, lp.y + 15, indexTextPaint);
-        }
+      float[][] cwv = getClockwiseVertices();
+      for (int i = 0; i < cwv.length; i++) {
+        canvas.drawText(String.valueOf(i), cwv[i][0], cwv[i][1] + 15, indexTextPaint);
       }
     }
 
@@ -3287,13 +3524,6 @@ public class TrapezoidSelectionView extends View {
         // Check if a corner was touched
         activeCornerIndex = findCornerIndex(x, y);
         if (activeCornerIndex != -1) {
-          // Snapshot all corners for parallelogram mode
-          if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
-            for (int i = 0; i < 4; i++) {
-              parallelAnchorXs[i] = corners[i].x;
-              parallelAnchorYs[i] = corners[i].y;
-            }
-          }
           // Edge-length lock: capture the length of the adjacent sub-segment at touch-down.
           // Considers the nearest inserted vertex so split edges are also constrained.
           lockedEdgeLength = -1f;
@@ -3586,8 +3816,13 @@ public class TrapezoidSelectionView extends View {
             }
           }
 
-          // Snap-to-Right-Angle: nudge near-axis adjacent edges onto 0°/90° (FR #72 companion).
-          float[] snapped = applyRightAngleSnap(activeCornerIndex, tx, ty);
+          // Angle snap: right-angle (axis) or parallelogram (match opposing edge angle).
+          float[] snapped;
+          if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+            snapped = applyParallelogramSnap(activeCornerIndex, tx, ty);
+          } else {
+            snapped = applyRightAngleSnap(activeCornerIndex, tx, ty);
+          }
           tx = snapped[0];
           ty = snapped[1];
 
@@ -3600,31 +3835,6 @@ public class TrapezoidSelectionView extends View {
             if (d > 1e-3f) {
               tx = ax + ddx / d * lockedEdgeLength;
               ty = ay + ddy / d * lockedEdgeLength;
-            }
-          }
-
-          // Parallelogram mode: also move the diagonally opposite corner by the same delta.
-          if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
-            float origX = parallelAnchorXs[activeCornerIndex];
-            float origY = parallelAnchorYs[activeCornerIndex];
-            float deltax = tx - origX;
-            float deltay = ty - origY;
-            int opposite = (activeCornerIndex + 2) % 4;
-            float newOppX = parallelAnchorXs[opposite] + deltax;
-            float newOppY = parallelAnchorYs[opposite] + deltay;
-            // Quick validity check before accepting both moves
-            float[] testXs = new float[4];
-            float[] testYs = new float[4];
-            for (int i = 0; i < 4; i++) {
-              testXs[i] = corners[i].x;
-              testYs[i] = corners[i].y;
-            }
-            testXs[activeCornerIndex] = tx;
-            testYs[activeCornerIndex] = ty;
-            testXs[opposite] = newOppX;
-            testYs[opposite] = newOppY;
-            if (CropEdgeGeometry.isQuadValid(testXs, testYs)) {
-              updateCorner(opposite, newOppX, newOppY);
             }
           }
 
@@ -3672,6 +3882,7 @@ public class TrapezoidSelectionView extends View {
         }
 
         // Edge drag: direction-detect then either RAIL (shear along edge) or PERP (translate).
+        // In freeform mode the direction constraint is bypassed and both corners translate freely.
         if (activeEdgeIndex != -1) {
           isUserAdjusting = true;
           cancelAdjustIdle();
@@ -3681,6 +3892,30 @@ public class TrapezoidSelectionView extends View {
             // Best-effort
           }
           updateSystemGestureExclusion();
+
+          if (edgeLengthLockMode == EdgeLengthLockMode.FREEFORM) {
+            float dx = x - edgeDragDownX;
+            float dy = y - edgeDragDownY;
+            int ea = activeEdgeIndex, eb = (activeEdgeIndex + 1) % 4;
+            updateCorner(ea, edgeAnchorXs[ea] + dx, edgeAnchorYs[ea] + dy);
+            updateCorner(eb, edgeAnchorXs[eb] + dx, edgeAnchorYs[eb] + dy);
+            ensureMagnifier();
+            ensureMagnifier2();
+            if (magnifier != null) {
+              float[] pa = {corners[ea].x, corners[ea].y};
+              viewMatrix.mapPoints(pa);
+              PointF srcA = toSourceCoords(pa[0], pa[1]);
+              try { magnifier.show(srcA.x, srcA.y); } catch (Throwable ignore) {}
+            }
+            if (magnifier2 != null) {
+              float[] pb = {corners[eb].x, corners[eb].y};
+              viewMatrix.mapPoints(pb);
+              PointF srcB = toSourceCoords(pb[0], pb[1]);
+              try { magnifier2.show(srcB.x, srcB.y); } catch (Throwable ignore) {}
+            }
+            invalidate();
+            return true;
+          }
 
           // Direction detection: lock once threshold exceeded.
           if (edgeDragMode == EDGE_DRAG_UNKNOWN) {
@@ -3722,23 +3957,21 @@ public class TrapezoidSelectionView extends View {
               float ratio = newHalfLen / halfLen;
               updateCorner(ea, edgeAnchorMidX + hx * ratio, edgeAnchorMidY + hy * ratio);
               updateCorner(eb, edgeAnchorMidX - hx * ratio, edgeAnchorMidY - hy * ratio);
+              orientActiveEdgeParallelToOpposite(activeEdgeIndex);
             }
           } else {
             // PERP = drag along the outward normal ("extension rail").
             // This translates the entire edge inward or outward along the normal.
-            boolean mirrorOpposite = (angleSnapMode == AngleSnapMode.PARALLELOGRAM);
+            // Parallelogram mode snaps the active edge's angle to the opposing edge (no lockstep).
             CropEdgeGeometry.EdgeTranslation res =
                 CropEdgeGeometry.applyEdgeTranslation(
                     edgeAnchorXs, edgeAnchorYs, activeEdgeIndex,
                     edgeAnchorMidX, edgeAnchorMidY, edgeAnchorNx, edgeAnchorNy,
-                    x, y, mirrorOpposite);
+                    x, y, /*mirrorOpposite=*/ false);
             if (res.applied) {
-              if (mirrorOpposite) {
-                for (int i = 0; i < 4; i++) updateCorner(i, res.xs[i], res.ys[i]);
-              } else {
-                updateCorner(ea, res.xs[ea], res.ys[ea]);
-                updateCorner(eb, res.xs[eb], res.ys[eb]);
-              }
+              updateCorner(ea, res.xs[ea], res.ys[ea]);
+              updateCorner(eb, res.xs[eb], res.ys[eb]);
+              orientActiveEdgeParallelToOpposite(activeEdgeIndex);
             }
           }
           // Show magnifiers at the two corner handles being dragged.
@@ -3863,6 +4096,49 @@ public class TrapezoidSelectionView extends View {
           cancelAdjustIdle();
           try { getParent().requestDisallowInterceptTouchEvent(true); } catch (Throwable ignore) {}
           updateSystemGestureExclusion();
+
+          // Freeform: skip direction detection, translate both endpoints by raw 2D delta.
+          if (edgeLengthLockMode == EdgeLengthLockMode.FREEFORM) {
+            float fdx = x - edgeDragDownX, fdy = y - edgeDragDownY;
+            float fAx = scaleEdgeAx + fdx, fAy = scaleEdgeAy + fdy;
+            float fBx = scaleEdgeBx + fdx, fBy = scaleEdgeBy + fdy;
+            int fimw = getWidth(), fimh = getHeight();
+            if (activeScaleEdgeId >= 100 && activeScaleEdgeId < 200) {
+              int i = activeScaleEdgeId - 100;
+              if (i < topInserted.size()) {
+                topInserted.get(i)[0]    = Math.max(0f, Math.min(1f, fAx / fimw));
+                topInserted.get(i)[1]    = Math.max(0f, Math.min(1f, fAy / fimh));
+                bottomInserted.get(i)[0] = Math.max(0f, Math.min(1f, fBx / fimw));
+                bottomInserted.get(i)[1] = Math.max(0f, Math.min(1f, fBy / fimh));
+              }
+            } else if (activeScaleEdgeId >= 200 && activeScaleEdgeId < 500) {
+              int j = activeScaleEdgeId - 200;
+              if (j < rightInserted.size()) {
+                rightInserted.get(j)[0] = Math.max(0f, Math.min(1f, fAx / fimw));
+                rightInserted.get(j)[1] = Math.max(0f, Math.min(1f, fAy / fimh));
+                leftInserted.get(j)[0]  = Math.max(0f, Math.min(1f, fBx / fimw));
+                leftInserted.get(j)[1]  = Math.max(0f, Math.min(1f, fBy / fimh));
+              }
+            }
+            firePolygonChanged();
+            ensureMagnifier();
+            ensureMagnifier2();
+            if (magnifier != null) {
+              float[] pa = {fAx, fAy};
+              viewMatrix.mapPoints(pa);
+              PointF srcA = toSourceCoords(pa[0], pa[1]);
+              try { magnifier.show(srcA.x, srcA.y); } catch (Throwable ignore) {}
+            }
+            if (magnifier2 != null) {
+              float[] pb = {fBx, fBy};
+              viewMatrix.mapPoints(pb);
+              PointF srcB = toSourceCoords(pb[0], pb[1]);
+              try { magnifier2.show(srcB.x, srcB.y); } catch (Throwable ignore) {}
+            }
+            invalidate();
+            return true;
+          }
+
           // Direction-detection: lock to PERP or RAIL once threshold exceeded.
           if (edgeDragMode == EDGE_DRAG_UNKNOWN) {
             float thresh = EDGE_DIR_THRESHOLD_DP * getResources().getDisplayMetrics().density;
@@ -3960,18 +4236,6 @@ public class TrapezoidSelectionView extends View {
           cancelAdjustIdle();
           try { getParent().requestDisallowInterceptTouchEvent(true); } catch (Throwable ignore) {}
           updateSystemGestureExclusion();
-          // Direction-detection: lock to PERP or RAIL once threshold exceeded.
-          if (edgeDragMode == EDGE_DRAG_UNKNOWN) {
-            float thresh = EDGE_DIR_THRESHOLD_DP * getResources().getDisplayMetrics().density;
-            float ddx = x - edgeDragDownX, ddy = y - edgeDragDownY;
-            if (ddx * ddx + ddy * ddy >= thresh * thresh) {
-              float dotRail = ddx * edgeRailX + ddy * edgeRailY;
-              float dotPerp = ddx * (-edgeRailY) + ddy * edgeRailX;
-              edgeDragMode = (Math.abs(dotRail) >= Math.abs(dotPerp)) ? EDGE_DRAG_RAIL : EDGE_DRAG_PERP;
-              invalidate();
-            }
-          }
-          if (edgeDragMode == EDGE_DRAG_UNKNOWN) return true; // still deciding
           int ssw = getWidth(), ssh = getHeight();
           if (ssw > 0 && ssh > 0) {
             int edge = activeSubSegEdge;
@@ -3979,106 +4243,95 @@ public class TrapezoidSelectionView extends View {
             List<float[]> ins = insertedListForEdge(edge);
             int N = ins.size();
             boolean rev = (edge == 2 || edge == 3);
-            if (edgeDragMode == EDGE_DRAG_RAIL) {
-              // RAIL = drag along the sub-segment's tangent direction.
-              // edgeRailX/Y is the NEGATIVE tangent (set as -subSegNormY, subSegNormX where
-              // the normal itself was computed from the sub-segment's A→B vector). So the actual
-              // tangent is (-edgeRailX, -edgeRailY), and the rail projection is:
-              //   railD = drag · edgeRail = -(drag · tangent)
-              //
-              // For scale (endpoints fan out symmetrically around their anchors along the tangent):
-              //   A moves in +edgeRail direction by scaledD → retreats along tangent
-              //   B moves in -edgeRail direction by scaledD → advances along tangent
-              //
-              // Scale-up direction follows the slope of the tangent (-edgeRailX, -edgeRailY):
-              //   |slope| < 0.5 → nearly horizontal → right = expand
-              //   |slope| >= 0.5 → more vertical → upward (−Y) = expand
-              float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
-              float tx = -edgeRailX, ty = -edgeRailY; // actual tangent direction
-              float slope = (Math.abs(tx) > 1e-4f) ? ty / tx : Float.MAX_VALUE;
-              float scaleSign;
-              if (slope < 0.5f && slope > -0.5f) {
-                scaleSign = tx > 0 ? 1f : -1f;
-              } else {
-                scaleSign = ty < 0 ? 1f : -1f;
-              }
-              float scaledD = scaleSign * (-railD); // tanD = -railD
-              // A retreats (positive edgeRail direction), B advances (negative edgeRail direction).
-              float newAx = subSegAnchorAx + scaledD * edgeRailX;
-              float newAy = subSegAnchorAy + scaledD * edgeRailY;
-              float newBx = subSegAnchorBx - scaledD * edgeRailX;
-              float newBy = subSegAnchorBy - scaledD * edgeRailY;
-              if (seg == 0) {
-                updateCorner(edge, newAx, newAy);
-              } else {
-                int i = rev ? (N - seg) : (seg - 1);
-                if (i >= 0 && i < ins.size()) {
-                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newAx / ssw));
-                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newAy / ssh));
-                }
-              }
-              if (seg == N) {
-                updateCorner((edge + 1) % 4, newBx, newBy);
-              } else {
-                int i = rev ? (N - 1 - seg) : seg;
-                if (i >= 0 && i < ins.size()) {
-                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newBx / ssw));
-                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newBy / ssh));
-                }
-              }
+            float newAx, newAy, newBx, newBy;
+            if (edgeLengthLockMode == EdgeLengthLockMode.FREEFORM) {
+              // Freeform: skip direction detection, translate both endpoints by raw 2D delta.
+              float fdx = x - edgeDragDownX, fdy = y - edgeDragDownY;
+              newAx = subSegAnchorAx + fdx;
+              newAy = subSegAnchorAy + fdy;
+              newBx = subSegAnchorBx + fdx;
+              newBy = subSegAnchorBy + fdy;
             } else {
-              // PERP: rigid-body translation along sub-segment's own normal (existing behavior).
-              float ssD = (x - subSegAnchorMidX) * subSegNormX + (y - subSegAnchorMidY) * subSegNormY;
-              float newAx = subSegAnchorAx + ssD * subSegNormX;
-              float newAy = subSegAnchorAy + ssD * subSegNormY;
-              float newBx = subSegAnchorBx + ssD * subSegNormX;
-              float newBy = subSegAnchorBy + ssD * subSegNormY;
-              if (seg == 0) {
-                updateCorner(edge, newAx, newAy);
-              } else {
-                int i = rev ? (N - seg) : (seg - 1);
-                if (i >= 0 && i < ins.size()) {
-                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newAx / ssw));
-                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newAy / ssh));
+              // Direction-detection: lock to PERP or RAIL once threshold exceeded.
+              if (edgeDragMode == EDGE_DRAG_UNKNOWN) {
+                float thresh = EDGE_DIR_THRESHOLD_DP * getResources().getDisplayMetrics().density;
+                float ddx = x - edgeDragDownX, ddy = y - edgeDragDownY;
+                if (ddx * ddx + ddy * ddy >= thresh * thresh) {
+                  float dotRail = ddx * edgeRailX + ddy * edgeRailY;
+                  float dotPerp = ddx * (-edgeRailY) + ddy * edgeRailX;
+                  edgeDragMode = (Math.abs(dotRail) >= Math.abs(dotPerp)) ? EDGE_DRAG_RAIL : EDGE_DRAG_PERP;
+                  invalidate();
                 }
               }
-              if (seg == N) {
-                updateCorner((edge + 1) % 4, newBx, newBy);
-              } else {
-                int i = rev ? (N - 1 - seg) : seg;
-                if (i >= 0 && i < ins.size()) {
-                  ins.get(i)[0] = Math.max(0f, Math.min(1f, newBx / ssw));
-                  ins.get(i)[1] = Math.max(0f, Math.min(1f, newBy / ssh));
+              if (edgeDragMode == EDGE_DRAG_UNKNOWN) return true; // still deciding
+              if (edgeDragMode == EDGE_DRAG_RAIL) {
+                // RAIL = drag along the sub-segment's tangent direction.
+                // edgeRailX/Y is the NEGATIVE tangent (set as -subSegNormY, subSegNormX where
+                // the normal itself was computed from the sub-segment's A→B vector). So the actual
+                // tangent is (-edgeRailX, -edgeRailY), and the rail projection is:
+                //   railD = drag · edgeRail = -(drag · tangent)
+                //
+                // For scale (endpoints fan out symmetrically around their anchors along the tangent):
+                //   A moves in +edgeRail direction by scaledD → retreats along tangent
+                //   B moves in -edgeRail direction by scaledD → advances along tangent
+                //
+                // Scale-up direction follows the slope of the tangent (-edgeRailX, -edgeRailY):
+                //   |slope| < 0.5 → nearly horizontal → right = expand
+                //   |slope| >= 0.5 → more vertical → upward (−Y) = expand
+                float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
+                float tx = -edgeRailX, ty = -edgeRailY; // actual tangent direction
+                float slope = (Math.abs(tx) > 1e-4f) ? ty / tx : Float.MAX_VALUE;
+                float scaleSign;
+                if (slope < 0.5f && slope > -0.5f) {
+                  scaleSign = tx > 0 ? 1f : -1f;
+                } else {
+                  scaleSign = ty < 0 ? 1f : -1f;
                 }
+                float scaledD = scaleSign * (-railD); // tanD = -railD
+                // A retreats (positive edgeRail direction), B advances (negative edgeRail direction).
+                newAx = subSegAnchorAx + scaledD * edgeRailX;
+                newAy = subSegAnchorAy + scaledD * edgeRailY;
+                newBx = subSegAnchorBx - scaledD * edgeRailX;
+                newBy = subSegAnchorBy - scaledD * edgeRailY;
+              } else {
+                // PERP: rigid-body translation along sub-segment's own normal.
+                float ssD = (x - subSegAnchorMidX) * subSegNormX + (y - subSegAnchorMidY) * subSegNormY;
+                newAx = subSegAnchorAx + ssD * subSegNormX;
+                newAy = subSegAnchorAy + ssD * subSegNormY;
+                newBx = subSegAnchorBx + ssD * subSegNormX;
+                newBy = subSegAnchorBy + ssD * subSegNormY;
+              }
+            }
+            // Unified write-back for all modes.
+            if (seg == 0) {
+              updateCorner(edge, newAx, newAy);
+            } else {
+              int i = rev ? (N - seg) : (seg - 1);
+              if (i >= 0 && i < ins.size()) {
+                ins.get(i)[0] = Math.max(0f, Math.min(1f, newAx / ssw));
+                ins.get(i)[1] = Math.max(0f, Math.min(1f, newAy / ssh));
+              }
+            }
+            if (seg == N) {
+              updateCorner((edge + 1) % 4, newBx, newBy);
+            } else {
+              int i = rev ? (N - 1 - seg) : seg;
+              if (i >= 0 && i < ins.size()) {
+                ins.get(i)[0] = Math.max(0f, Math.min(1f, newBx / ssw));
+                ins.get(i)[1] = Math.max(0f, Math.min(1f, newBy / ssh));
               }
             }
             firePolygonChanged();
-            // Show magnifiers at the two endpoints of the sub-segment.
-            float curAx, curAy, curBx, curBy;
-            if (edgeDragMode == EDGE_DRAG_RAIL) {
-              // Mirror the scale formula from the movement block above.
-              float railD = (x - edgeDragDownX) * edgeRailX + (y - edgeDragDownY) * edgeRailY;
-              float tx = -edgeRailX, ty = -edgeRailY;
-              float slope = (Math.abs(tx) > 1e-4f) ? ty / tx : Float.MAX_VALUE;
-              float scaleSign = (slope < 0.5f && slope > -0.5f) ? (tx > 0 ? 1f : -1f) : (ty < 0 ? 1f : -1f);
-              float scaledD = scaleSign * (-railD);
-              curAx = subSegAnchorAx + scaledD * edgeRailX; curAy = subSegAnchorAy + scaledD * edgeRailY;
-              curBx = subSegAnchorBx - scaledD * edgeRailX; curBy = subSegAnchorBy - scaledD * edgeRailY;
-            } else {
-              float ssD = (x - subSegAnchorMidX) * subSegNormX + (y - subSegAnchorMidY) * subSegNormY;
-              curAx = subSegAnchorAx + ssD * subSegNormX; curAy = subSegAnchorAy + ssD * subSegNormY;
-              curBx = subSegAnchorBx + ssD * subSegNormX; curBy = subSegAnchorBy + ssD * subSegNormY;
-            }
             ensureMagnifier();
             ensureMagnifier2();
             if (magnifier != null) {
-              float[] pa = {curAx, curAy};
+              float[] pa = {newAx, newAy};
               viewMatrix.mapPoints(pa);
               PointF srcA = toSourceCoords(pa[0], pa[1]);
               try { magnifier.show(srcA.x, srcA.y); } catch (Throwable ignore) {}
             }
             if (magnifier2 != null) {
-              float[] pb = {curBx, curBy};
+              float[] pb = {newBx, newBy};
               viewMatrix.mapPoints(pb);
               PointF srcB = toSourceCoords(pb[0], pb[1]);
               try { magnifier2.show(srcB.x, srcB.y); } catch (Throwable ignore) {}

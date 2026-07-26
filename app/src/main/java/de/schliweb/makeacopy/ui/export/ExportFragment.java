@@ -46,6 +46,7 @@ import de.schliweb.makeacopy.utils.infra.SessionIds;
 import de.schliweb.makeacopy.utils.ocr.*;
 import de.schliweb.makeacopy.utils.ui.A11yUtils;
 import de.schliweb.makeacopy.utils.ui.DialogUtils;
+import de.schliweb.makeacopy.ui.batch.BatchQueueViewModel;
 import de.schliweb.makeacopy.utils.ui.HapticsUtils;
 import de.schliweb.makeacopy.utils.ui.TransitionUtils;
 import de.schliweb.makeacopy.utils.ui.UIUtils;
@@ -110,6 +111,7 @@ public class ExportFragment extends Fragment {
   private CameraViewModel cameraViewModel;
   // Multipage session (v1 increment)
   private de.schliweb.makeacopy.ui.export.session.ExportSessionViewModel exportSessionViewModel;
+  private BatchQueueViewModel batchQueueViewModel;
   private int activeSessionPageIndex = -1;
   private Bitmap lastFreshMultipagePreviewBitmap;
   private String lastFreshMultipagePageId;
@@ -568,6 +570,8 @@ public class ExportFragment extends Fragment {
     exportSessionViewModel =
         new ViewModelProvider(requireActivity())
             .get(de.schliweb.makeacopy.ui.export.session.ExportSessionViewModel.class);
+    batchQueueViewModel =
+        new ViewModelProvider(requireActivity()).get(BatchQueueViewModel.class);
     pagesAdapter =
         new de.schliweb.makeacopy.ui.export.session.ExportPagesAdapter(
             new de.schliweb.makeacopy.ui.export.session.ExportPagesAdapter.Callbacks() {
@@ -901,6 +905,23 @@ public class ExportFragment extends Fragment {
             // Best-effort; failure is non-critical
           }
         });
+    if (binding.buttonCaptureNext != null) {
+      binding.buttonCaptureNext.setOnClickListener(
+          v -> {
+            if (batchQueueViewModel != null) batchQueueViewModel.setActive(true);
+            try {
+              NavOptions navOptions =
+                  new NavOptions.Builder()
+                      .setPopUpTo(R.id.navigation_camera, false)
+                      .build();
+              Navigation.findNavController(requireView())
+                  .navigate(R.id.navigation_camera, null, navOptions);
+            } catch (IllegalArgumentException | IllegalStateException ignored) {
+              // Best-effort; failure is non-critical
+            }
+          });
+    }
+
     binding.buttonClearPages.setOnClickListener(
         v -> {
           androidx.appcompat.app.AlertDialog dialog =
@@ -1558,6 +1579,59 @@ public class ExportFragment extends Fragment {
                 final PdfCreator.TextLayerMode textLayerMode =
                     ExportPrefsHelper.resolveTextLayerMode(appContext);
 
+                // Deferred batch OCR: pages added via the batch loop have no ocrTextPath.
+                // Run OCR synchronously here before PDF creation so words land in the text layer.
+                final Map<String, List<RecognizedWord>> batchOcrResults = new HashMap<>();
+                if (includeOcr && isMulti) {
+                  List<de.schliweb.makeacopy.ui.export.session.CompletedScan> ocrNeeded =
+                      new ArrayList<>();
+                  for (de.schliweb.makeacopy.ui.export.session.CompletedScan s : pages) {
+                    if (s != null && s.ocrTextPath() == null && s.inMemoryBitmap() != null) {
+                      ocrNeeded.add(s);
+                    }
+                  }
+                  if (!ocrNeeded.isEmpty()) {
+                    final int ocrTotal = ocrNeeded.size();
+                    postToUiSafe(
+                        () -> {
+                          exportViewModel.setExportProgressMax(ocrTotal);
+                          exportViewModel.setExportProgress(0);
+                        });
+                    de.schliweb.makeacopy.utils.ocr.OCRHelper ocrHelper =
+                        ocrHelperProvider.get();
+                    try {
+                      for (int oi = 0; oi < ocrTotal; oi++) {
+                        de.schliweb.makeacopy.ui.export.session.CompletedScan s =
+                            ocrNeeded.get(oi);
+                        final int ocrDone = oi;
+                        postToUiSafe(() -> exportViewModel.setExportProgress(ocrDone));
+                        try {
+                          de.schliweb.makeacopy.utils.ocr.OCRHelper.OcrResultWords res =
+                              ocrHelper.runOcrWithWords(s.inMemoryBitmap());
+                          if (res != null && res.words != null && !res.words.isEmpty()) {
+                            batchOcrResults.put(s.id(), res.words);
+                          }
+                        } catch (Exception e) {
+                          Log.w(TAG, "Batch OCR failed for page " + s.id(), e);
+                        }
+                        final int ocrDoneAfter = oi + 1;
+                        postToUiSafe(() -> exportViewModel.setExportProgress(ocrDoneAfter));
+                      }
+                    } finally {
+                      try {
+                        ocrHelper.close();
+                      } catch (Exception ignore) {
+                        // best-effort
+                      }
+                      postToUiSafe(
+                          () -> {
+                            exportViewModel.setExportProgress(0);
+                            exportViewModel.setExportProgressMax(0);
+                          });
+                    }
+                  }
+                }
+
                 Uri exportUri;
                 if (isMulti) {
                   Log.d(TAG, "performExport: Creating PDF for multipage session");
@@ -1658,6 +1732,9 @@ public class ExportFragment extends Fragment {
                         && recognizedWords != null
                         && !recognizedWords.isEmpty()) {
                       pageWords = recognizedWords;
+                    }
+                    if (pageWords == null && s.id() != null) {
+                      pageWords = batchOcrResults.get(s.id());
                     }
                     perPage.add(pageWords);
                   }

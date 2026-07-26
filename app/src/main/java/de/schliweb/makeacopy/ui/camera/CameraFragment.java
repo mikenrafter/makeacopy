@@ -62,8 +62,10 @@ import de.schliweb.makeacopy.R;
 import de.schliweb.makeacopy.databinding.FragmentCameraBinding;
 import de.schliweb.makeacopy.framing.*;
 import de.schliweb.makeacopy.data.library.SettingsProfileEntity;
+import de.schliweb.makeacopy.ui.batch.BatchQueueViewModel;
 import de.schliweb.makeacopy.ui.crop.CropViewModel;
 import de.schliweb.makeacopy.ui.export.ExportPrefsHelper;
+import de.schliweb.makeacopy.ui.export.session.ExportSessionViewModel;
 import de.schliweb.makeacopy.ui.ocr.OCRViewModel;
 import de.schliweb.makeacopy.ui.profiles.ProfilePickerBottomSheetFragment;
 import de.schliweb.makeacopy.ui.profiles.ProfilesViewModel;
@@ -76,6 +78,7 @@ import de.schliweb.makeacopy.utils.ui.UIUtils;
 import java.io.File;
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -182,6 +185,11 @@ public class CameraFragment extends Fragment implements SensorEventListener {
   private CameraViewModel cameraViewModel;
   private CropViewModel cropViewModel;
   private ProfilesViewModel profilesVm;
+  private ExportSessionViewModel exportSessionViewModel;
+  private BatchQueueViewModel batchQueueViewModel;
+  private boolean batchCaptureActive = false;
+  // URIs queued during batch capture mode (shoot-first); cleared when cropping starts.
+  private final List<Uri> batchCapturedUris = new ArrayList<>();
   private ImageCapture imageCapture;
   private ProcessCameraProvider cameraProvider;
   private Camera camera;
@@ -303,6 +311,10 @@ public class CameraFragment extends Fragment implements SensorEventListener {
       @NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
     cameraViewModel = new ViewModelProvider(requireActivity()).get(CameraViewModel.class);
     cropViewModel = new ViewModelProvider(requireActivity()).get(CropViewModel.class);
+    exportSessionViewModel =
+        new ViewModelProvider(requireActivity()).get(ExportSessionViewModel.class);
+    batchQueueViewModel =
+        new ViewModelProvider(requireActivity()).get(BatchQueueViewModel.class);
 
     requestPermissionLauncher =
         registerForActivityResult(
@@ -325,47 +337,64 @@ public class CameraFragment extends Fragment implements SensorEventListener {
               if (result == null || result.getData() == null) return;
               if (result.getResultCode() != android.app.Activity.RESULT_OK) return;
               Intent data = result.getData();
-              Uri uri = data.getData();
-              if (uri == null) return;
 
-              // Determine MIME type
-              String mime = requireContext().getContentResolver().getType(uri);
+              // Collect all selected URIs (single or multi-select)
+              List<Uri> uris = new ArrayList<>();
+              android.content.ClipData clip = data.getClipData();
+              if (clip != null && clip.getItemCount() > 0) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                  Uri u = clip.getItemAt(i).getUri();
+                  if (u != null) uris.add(u);
+                }
+              } else if (data.getData() != null) {
+                uris.add(data.getData());
+              }
+              if (uris.isEmpty()) return;
+
+              // Persist read permissions
+              int takeFlags =
+                  data.getFlags()
+                      & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                          | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+              if ((takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+                for (Uri u : uris) {
+                  try {
+                    requireContext()
+                        .getContentResolver()
+                        .takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (SecurityException se) {
+                    Log.w(TAG, "Persistable read permission not granted by provider for " + u, se);
+                  }
+                }
+              }
+
+              // Save last import folder hint (use first URI)
+              Uri firstUri = uris.get(0);
+              Uri folderHint =
+                  de.schliweb.makeacopy.utils.infra.DocumentUriUtils.deriveParentDocumentUri(
+                      firstUri);
+              ExportPrefsHelper.setLastImportUri(
+                  requireContext(),
+                  folderHint != null ? folderHint.toString() : firstUri.toString());
+
+              // Determine type of first URI to route to image vs PDF flow
+              String mime = requireContext().getContentResolver().getType(firstUri);
               if (mime == null) {
                 UIUtils.showToast(
                     requireContext(), R.string.error_unknown_file_type, Toast.LENGTH_SHORT);
                 return;
               }
 
-              // Persist read permission if granted by the chooser (ignore if not allowed)
-              int takeFlags =
-                  data.getFlags()
-                      & (Intent.FLAG_GRANT_READ_URI_PERMISSION
-                          | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-              if ((takeFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
-                try {
-                  requireContext()
-                      .getContentResolver()
-                      .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                } catch (SecurityException se) {
-                  Log.w(TAG, "Persistable read permission not granted by provider", se);
+              if (mime.equals("application/pdf")) {
+                // PDF: single-file import with multi-page selection dialog
+                handlePdfImport(firstUri);
+              } else if (mime.startsWith("image/")) {
+                if (uris.size() == 1) {
+                  handleImageImport(firstUri);
+                } else {
+                  // Multiple images: show sort options, then enqueue
+                  handleMultiImageImport(uris);
                 }
-              }
-
-              // Derive a parent/folder URI for the picker's initial location hint.
-              // Using the raw file URI often fails on OEM pickers (Xiaomi, Samsung, etc.).
-              Uri folderHint =
-                  de.schliweb.makeacopy.utils.infra.DocumentUriUtils.deriveParentDocumentUri(uri);
-              // Save folder URI if derivable, otherwise fall back to the original URI.
-              // Even a file URI is better than nothing — some pickers still respect it.
-              ExportPrefsHelper.setLastImportUri(
-                  requireContext(), folderHint != null ? folderHint.toString() : uri.toString());
-
-              if (mime.startsWith("image/")) {
-                // Handle image import (existing logic)
-                handleImageImport(uri);
-              } else if (mime.equals("application/pdf")) {
-                // Handle PDF import
-                handlePdfImport(uri);
               } else {
                 UIUtils.showToast(
                     requireContext(), R.string.error_unsupported_file_type, Toast.LENGTH_SHORT);
@@ -396,6 +425,35 @@ public class CameraFragment extends Fragment implements SensorEventListener {
             });
     binding.buttonProfile.setOnClickListener(v -> showProfilePickerDialog());
     profilesVm.loadProfiles();
+
+    // Session chip: reflect accumulated pages count; tap to jump to Export.
+    exportSessionViewModel
+        .getPages()
+        .observe(
+            getViewLifecycleOwner(),
+            pages -> {
+              if (binding == null) return;
+              int n = pages == null ? 0 : pages.size();
+              if (n > 0) {
+                binding.chipSessionPages.setText(getString(R.string.session_pages_chip, n));
+                binding.chipSessionPages.setVisibility(View.VISIBLE);
+              } else {
+                binding.chipSessionPages.setVisibility(View.GONE);
+              }
+            });
+    binding.chipSessionPages.setOnClickListener(
+        v -> {
+          try {
+            androidx.navigation.NavOptions navOptions =
+                new androidx.navigation.NavOptions.Builder()
+                    .setPopUpTo(R.id.navigation_camera, false)
+                    .build();
+            androidx.navigation.Navigation.findNavController(requireView())
+                .navigate(R.id.navigation_export, null, navOptions);
+          } catch (Exception ignored) {
+            // Best-effort; failure is non-critical
+          }
+        });
 
     // Verbose environment log to help diagnose device-specific issues
     logEnvironment();
@@ -441,6 +499,58 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     // Set up flashlight button
     binding.buttonFlash.setOnClickListener(v -> toggleFlashlight());
 
+    // Batch capture mode toggle (shoot-first for books / multi-page documents)
+    binding.buttonBatchCapture.setOnClickListener(
+        v -> {
+          if (batchCaptureActive) {
+            // Turning OFF: confirm discard if any captures pending
+            int count = batchCapturedUris.size();
+            if (count > 0) {
+              new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                  .setTitle(R.string.batch_capture_discard_title)
+                  .setMessage(getString(R.string.batch_capture_discard_message, count))
+                  .setPositiveButton(
+                      R.string.confirm,
+                      (d, w) -> {
+                        batchCaptureActive = false;
+                        batchCapturedUris.clear();
+                        updateBatchCaptureUi();
+                      })
+                  .setNegativeButton(android.R.string.cancel, null)
+                  .show();
+            } else {
+              batchCaptureActive = false;
+              updateBatchCaptureUi();
+            }
+          } else {
+            batchCaptureActive = true;
+            updateBatchCaptureUi();
+          }
+        });
+
+    binding.buttonStartCropping.setOnClickListener(
+        v -> {
+          if (batchCapturedUris.isEmpty()) return;
+          // Activate batch queue and populate with all captured URIs
+          if (batchQueueViewModel != null) {
+            batchQueueViewModel.setActive(true);
+            List<de.schliweb.makeacopy.ui.batch.BatchItem> items = new ArrayList<>();
+            for (Uri u : batchCapturedUris) {
+              items.add(de.schliweb.makeacopy.ui.batch.BatchItem.fromUri(u, null));
+            }
+            batchQueueViewModel.enqueueAll(items);
+          }
+          batchCapturedUris.clear();
+          batchCaptureActive = false;
+          updateBatchCaptureUi();
+          // Dequeue first item and navigate to Crop
+          de.schliweb.makeacopy.ui.batch.BatchItem first =
+              batchQueueViewModel != null ? batchQueueViewModel.dequeue() : null;
+          if (first != null && first.hasUri()) {
+            handleImageImport(first.uri());
+          }
+        });
+
     selectedZoomRatio = readPersistedZoomRatio();
     updateZoomButtonLabel(selectedZoomRatio);
     binding.buttonCameraZoom.setOnClickListener(v -> showZoomPicker());
@@ -454,7 +564,7 @@ public class CameraFragment extends Fragment implements SensorEventListener {
           // Accept both images and PDFs
           intent.setType("*/*");
           intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "application/pdf"});
-          intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+          intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
           intent.addFlags(
               Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
 
@@ -1311,6 +1421,25 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     }
   }
 
+  private void updateBatchCaptureUi() {
+    if (binding == null) return;
+    if (batchCaptureActive) {
+      binding.batchCaptureStrip.setVisibility(View.VISIBLE);
+      int count = batchCapturedUris.size();
+      binding.textBatchCaptureCount.setText(
+          count == 0
+              ? getString(R.string.batch_capture_count_zero)
+              : getString(R.string.batch_capture_count, count));
+      binding.buttonStartCropping.setEnabled(count > 0);
+      // Highlight the batch toggle button to show mode is active
+      binding.buttonBatchCapture.setColorFilter(
+          requireContext().getColor(com.google.android.material.R.color.m3_ref_palette_primary100));
+    } else {
+      binding.batchCaptureStrip.setVisibility(View.GONE);
+      binding.buttonBatchCapture.clearColorFilter();
+    }
+  }
+
   private void updateZoomButtonLabel(float ratio) {
     if (binding == null) return;
     binding.buttonCameraZoom.setText(getString(R.string.camera_zoom_ratio, formatZoomRatio(ratio)));
@@ -1950,6 +2079,14 @@ public class CameraFragment extends Fragment implements SensorEventListener {
             }
 
             if (cameraViewModel != null && isAdded()) {
+              // Batch capture mode: queue the URI without navigating to Crop
+              if (batchCaptureActive) {
+                batchCapturedUris.add(imageUri);
+                showCameraMode();
+                updateBatchCaptureUi();
+                return;
+              }
+
               if (cropViewModel != null) {
                 cropViewModel.setUserRotationDegrees(0);
                 int captureDeg = toDegrees(getViewFinderRotation());
@@ -4031,9 +4168,109 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     }
   }
 
-  /** Delegates PDF import to {@link PdfImportHelper}. */
+  /**
+   * Handles multi-image selection from the file picker. Shows a sort-order bottom sheet, then
+   * imports the first image normally and enqueues the rest into the batch queue.
+   */
+  private void handleMultiImageImport(List<Uri> uris) {
+    if (uris == null || uris.isEmpty()) return;
+    String[] options = {
+      getString(R.string.sort_newest_first),
+      getString(R.string.sort_oldest_first),
+      getString(R.string.sort_selection_order)
+    };
+    new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+        .setTitle(R.string.sort_images_title)
+        .setItems(
+            options,
+            (dialog, which) -> {
+              List<Uri> sorted = sortUrisByDateTaken(uris, which);
+              if (sorted.isEmpty()) return;
+              if (sorted.size() == 1) {
+                handleImageImport(sorted.get(0));
+                return;
+              }
+              // Activate batch mode and queue remaining items after the first
+              if (batchQueueViewModel != null) {
+                batchQueueViewModel.setActive(true);
+                List<de.schliweb.makeacopy.ui.batch.BatchItem> queue = new ArrayList<>();
+                for (int i = 1; i < sorted.size(); i++) {
+                  queue.add(de.schliweb.makeacopy.ui.batch.BatchItem.fromUri(sorted.get(i), null));
+                }
+                batchQueueViewModel.enqueueAll(queue);
+              }
+              handleImageImport(sorted.get(0));
+            })
+        .show();
+  }
+
+  /**
+   * Sorts a list of content URIs by their DATE_TAKEN metadata using {@link PhotoPickerSortHelper}.
+   *
+   * @param which 0 = newest first, 1 = oldest first, 2 = keep selection order
+   */
+  private List<Uri> sortUrisByDateTaken(List<Uri> uris, int which) {
+    long[] timestamps = new long[uris.size()];
+    android.content.ContentResolver cr = requireContext().getContentResolver();
+    for (int i = 0; i < uris.size(); i++) {
+      Uri u = uris.get(i);
+      long ts = 0;
+      try (android.database.Cursor cursor =
+          cr.query(
+              u,
+              new String[] {android.provider.MediaStore.Images.Media.DATE_TAKEN},
+              null, null, null)) {
+        if (cursor != null && cursor.moveToFirst()) {
+          int col = cursor.getColumnIndex(android.provider.MediaStore.Images.Media.DATE_TAKEN);
+          if (col >= 0) ts = cursor.getLong(col);
+        }
+      } catch (Exception e) {
+        Log.w(TAG, "Could not read DATE_TAKEN for " + u, e);
+      }
+      if (ts == 0) {
+        try {
+          android.media.ExifInterface exif =
+              new android.media.ExifInterface(cr.openInputStream(u));
+          String dateStr = exif.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL);
+          if (dateStr != null) {
+            java.text.SimpleDateFormat sdf =
+                new java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US);
+            java.util.Date d = sdf.parse(dateStr);
+            if (d != null) ts = d.getTime();
+          }
+        } catch (Exception ignored) {
+          // Best-effort; failure is non-critical
+        }
+      }
+      timestamps[i] = ts;
+    }
+    return PhotoPickerSortHelper.sort(uris, timestamps, which);
+  }
+
+  /** Delegates PDF import to {@link PdfImportHelper} with batch support. */
   private void handlePdfImport(Uri pdfUri) {
-    PdfImportHelper.handlePdfImport(this, pdfUri, this::processPdfBitmap);
+    PdfImportHelper.handlePdfImport(
+        this,
+        pdfUri,
+        bitmaps -> {
+          if (bitmaps == null || bitmaps.isEmpty()) return;
+          if (bitmaps.size() == 1) {
+            processPdfBitmap(bitmaps.get(0));
+          } else {
+            // Queue additional pages; process the first one normally
+            if (batchQueueViewModel != null) {
+              batchQueueViewModel.setActive(true);
+              List<de.schliweb.makeacopy.ui.batch.BatchItem> queue = new ArrayList<>();
+              for (int i = 1; i < bitmaps.size(); i++) {
+                queue.add(
+                    de.schliweb.makeacopy.ui.batch.BatchItem.fromBitmap(
+                        bitmaps.get(i), "PDF page " + (i + 1)));
+              }
+              batchQueueViewModel.enqueueAll(queue);
+            }
+            processPdfBitmap(bitmaps.get(0));
+          }
+        });
   }
 
   /**

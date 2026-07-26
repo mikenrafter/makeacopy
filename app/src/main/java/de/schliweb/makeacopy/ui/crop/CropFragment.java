@@ -36,6 +36,8 @@ import de.schliweb.makeacopy.ui.crop.AngleSnapMode;
 import de.schliweb.makeacopy.ui.crop.CropInteractionMode;
 import de.schliweb.makeacopy.ui.crop.CropPolygonState;
 import de.schliweb.makeacopy.ui.crop.EdgeLengthLockMode;
+import de.schliweb.makeacopy.ui.batch.BatchItem;
+import de.schliweb.makeacopy.ui.batch.BatchQueueViewModel;
 import de.schliweb.makeacopy.ui.camera.CameraViewModel;
 import de.schliweb.makeacopy.utils.image.BitmapUtils;
 import de.schliweb.makeacopy.utils.image.CoordinateTransformUtils;
@@ -83,6 +85,7 @@ public class CropFragment extends Fragment {
   // dragging a corner or edge of the trapezoid. Without this, horizontal drags near the
   // left/right screen edge can trigger Predictive Back and pop the navigation stack.
   private OnBackPressedCallback dragBackBlockCallback;
+  private BatchQueueViewModel batchQueueViewModel;
 
   /**
    * Inflates the layout for this fragment and initializes all necessary components including
@@ -104,6 +107,7 @@ public class CropFragment extends Fragment {
     OpenCVUtils.init(requireContext());
     cropViewModel = new ViewModelProvider(requireActivity()).get(CropViewModel.class);
     cameraViewModel = new ViewModelProvider(requireActivity()).get(CameraViewModel.class);
+    batchQueueViewModel = new ViewModelProvider(requireActivity()).get(BatchQueueViewModel.class);
     binding = FragmentCropBinding.inflate(inflater, container, false);
     View root = binding.getRoot();
 
@@ -663,6 +667,50 @@ public class CropFragment extends Fragment {
     }
   }
 
+  private void saveCurrentCropToSession() {
+    Bitmap bmp = cropViewModel.getImageBitmap().getValue();
+    if (bmp == null) return;
+    int rotDeg = 0;
+    Integer vDeg = cropViewModel.getUserRotationDegrees().getValue();
+    if (vDeg != null) rotDeg = ((vDeg % 360) + 360) % 360;
+    de.schliweb.makeacopy.ui.export.session.CompletedScan scan =
+        new de.schliweb.makeacopy.ui.export.session.CompletedScan(
+            java.util.UUID.randomUUID().toString(),
+            null,
+            rotDeg,
+            null,
+            null,
+            null,
+            System.currentTimeMillis(),
+            bmp.getWidth(),
+            bmp.getHeight(),
+            bmp,
+            1,
+            "baked");
+    new ViewModelProvider(requireActivity())
+        .get(de.schliweb.makeacopy.ui.export.session.ExportSessionViewModel.class)
+        .add(scan);
+  }
+
+  private void loadNextBatchItem(BatchItem item) {
+    cropViewModel.setImageCropped(false);
+    cropViewModel.setUserRotationDegrees(0);
+    cropViewModel.setCaptureRotationDegrees(0);
+    lastUserRotationDeg = 0;
+    reEditCornersRestored = false;
+    if (item.hasBitmap()) {
+      if (cameraViewModel != null) cameraViewModel.setImageSourceIsImported(true);
+      cropViewModel.setOriginalImageBitmap(item.bitmap());
+      cropViewModel.setImageBitmap(item.bitmap());
+    } else if (item.hasUri()) {
+      if (cameraViewModel != null) {
+        cameraViewModel.setImagePath(null);
+        cameraViewModel.setImageSourceIsImported(true);
+      }
+      loadImageFromUri(item.uri());
+    }
+  }
+
   private void applyPersistedReEditCornersIfNeeded() {
     if (reEditCornersRestored || binding == null || cropViewModel == null) return;
     try {
@@ -1141,6 +1189,26 @@ public class CropFragment extends Fragment {
         }
         return;
       }
+      // --- BATCH MODE: save current crop to session, then loop to next item or export ---
+      if (batchQueueViewModel != null && batchQueueViewModel.isBatchActive()) {
+        saveCurrentCropToSession();
+        BatchItem next = batchQueueViewModel.dequeue();
+        if (next != null) {
+          loadNextBatchItem(next);
+        } else {
+          batchQueueViewModel.setActive(false);
+          NavOptions batchNavOptions =
+              new NavOptions.Builder()
+                  .setLaunchSingleTop(true)
+                  .setPopUpTo(R.id.navigation_camera, false)
+                  .build();
+          Navigation.findNavController(requireView())
+              .navigate(R.id.navigation_export, null, batchNavOptions);
+        }
+        return;
+      }
+      // --- END BATCH MODE ---
+
       android.content.SharedPreferences prefs =
           requireContext()
               .getSharedPreferences("export_options", android.content.Context.MODE_PRIVATE);
@@ -1246,6 +1314,7 @@ public class CropFragment extends Fragment {
           EdgeLengthLockMode next;
           if (cur == EdgeLengthLockMode.NONE) next = EdgeLengthLockMode.LOCK_HORIZONTAL;
           else if (cur == EdgeLengthLockMode.LOCK_HORIZONTAL) next = EdgeLengthLockMode.LOCK_VERTICAL;
+          else if (cur == EdgeLengthLockMode.LOCK_VERTICAL) next = EdgeLengthLockMode.FREEFORM;
           else next = EdgeLengthLockMode.NONE;
           CropPrefsHelper.setEdgeLengthLockMode(requireContext(), next);
           binding.trapezoidSelection.setEdgeLengthLockMode(next);
@@ -1260,6 +1329,7 @@ public class CropFragment extends Fragment {
     switch (mode) {
       case LOCK_HORIZONTAL: iconRes = R.drawable.ic_lock_horizontal; break;
       case LOCK_VERTICAL:   iconRes = R.drawable.ic_lock_vertical;   break;
+      case FREEFORM:        iconRes = R.drawable.ic_edge_freeform;   break;
       default:              iconRes = R.drawable.ic_lock_none;        break;
     }
     binding.cropEdgeLockButton.setImageResource(iconRes);
@@ -1414,6 +1484,7 @@ public class CropFragment extends Fragment {
     switch (mode) {
       case LOCK_HORIZONTAL: return getString(R.string.toast_edge_lock_horizontal);
       case LOCK_VERTICAL:   return getString(R.string.toast_edge_lock_vertical);
+      case FREEFORM:        return getString(R.string.toast_edge_freeform_on);
       default:              return getString(R.string.toast_edge_lock_none);
     }
   }

@@ -12,6 +12,7 @@ package de.schliweb.makeacopy.ui.crop;
 import android.graphics.Bitmap;
 import android.graphics.PointF;
 import android.util.Log;
+import androidx.annotation.NonNull;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import de.schliweb.makeacopy.ui.BaseViewModel;
@@ -315,5 +316,44 @@ public class CropViewModel extends BaseViewModel {
    */
   public void setPolygonState(CropPolygonState state) {
     polygonState.setValue(state);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multi-shape presets for batch crop (left/right book pages, etc.)
+  //
+  // Activity-scoped so shapes survive CropFragment recreation while the batch
+  // session is active. Defaults to one slot (reuse previous shape as before).
+  // ---------------------------------------------------------------------------
+
+  private final CropShapeStore shapeStore = new CropShapeStore();
+  private final MutableLiveData<Integer> shapeStoreVersion = new MutableLiveData<>(0);
+
+  /** Returns the multi-shape preset store (always non-null; starts with one slot). */
+  @NonNull
+  public CropShapeStore getShapeStore() {
+    return shapeStore;
+  }
+
+  /**
+   * Bumps whenever the shape list or selection changes so the crop toolbar can rebuild its chip
+   * strip. Value is a monotonic counter.
+   */
+  public LiveData<Integer> getShapeStoreVersion() {
+    return shapeStoreVersion;
+  }
+
+  /** Notifies observers that {@link #getShapeStore()} changed. */
+  public void notifyShapeStoreChanged() {
+    Integer v = shapeStoreVersion.getValue();
+    shapeStoreVersion.setValue(v == null ? 1 : v + 1);
+  }
+
+  /**
+   * Drops all multi-shape presets back to a single empty slot. Call when a scan completes or a
+   * fresh scan starts — not between pages of an active batch.
+   */
+  public void resetShapeStore() {
+    shapeStore.reset();
+    notifyShapeStoreChanged();
   }
 }

@@ -85,6 +85,8 @@ public class CropFragment extends Fragment {
   // dragging a corner or edge of the trapezoid. Without this, horizontal drags near the
   // left/right screen edge can trigger Predictive Back and pop the navigation stack.
   private OnBackPressedCallback dragBackBlockCallback;
+  // Intercepts system back while the batch preview is showing so Back = Re-crop, not Camera.
+  private OnBackPressedCallback batchPreviewBackCallback;
   private BatchQueueViewModel batchQueueViewModel;
 
   /**
@@ -193,6 +195,21 @@ public class CropFragment extends Fragment {
     requireActivity()
         .getOnBackPressedDispatcher()
         .addCallback(getViewLifecycleOwner(), dragBackBlockCallback);
+
+    batchPreviewBackCallback =
+        new OnBackPressedCallback(false) {
+          @Override
+          public void handleOnBackPressed() {
+            recropBatchItem();
+          }
+        };
+    requireActivity()
+        .getOnBackPressedDispatcher()
+        .addCallback(getViewLifecycleOwner(), batchPreviewBackCallback);
+
+    binding.buttonBatchRecrop.setOnClickListener(v -> recropBatchItem());
+    binding.buttonBatchAccept.setOnClickListener(v -> acceptBatchCrop());
+
     binding.trapezoidSelection.setOnDragStateChangedListener(
         isDragging -> {
           if (dragBackBlockCallback != null) {
@@ -264,6 +281,13 @@ public class CropFragment extends Fragment {
         binding.cropButtonContainer,
         (v, insets) -> {
           UIUtils.adjustMarginForSystemInsets(binding.cropButtonContainer, 8);
+          return insets;
+        });
+
+    ViewCompat.setOnApplyWindowInsetsListener(
+        binding.batchPreviewButtonContainer,
+        (v, insets) -> {
+          UIUtils.adjustMarginForSystemInsets(binding.batchPreviewButtonContainer, 8);
           return insets;
         });
 
@@ -340,6 +364,7 @@ public class CropFragment extends Fragment {
     setupEdgeLockButton();
     setupInteractionModeButtons();
     setupUndoRedoButtons();
+    setupShapeSlots();
 
     // Bitmap-Change
     cropViewModel
@@ -374,9 +399,11 @@ public class CropFragment extends Fragment {
                       cameraViewModel != null && cameraViewModel.isImageSourceImported());
                   binding.trapezoidSelection.setImageBitmap(safe);
                   // Clear undo history for new scans; preserve it across re-edit so the user can
-                  // still undo edits from a previous crop session.
+                  // still undo edits from a previous crop session. Multi-shape slots share the
+                  // same lifetime: clear every slot's stacks on a fresh scan.
                   if (!Boolean.TRUE.equals(cropViewModel.isCameFromExport().getValue())) {
                     binding.trapezoidSelection.clearHistory();
+                    cropViewModel.getShapeStore().clearAllHistories();
                   }
                   // FR #72 — Re-Edit: pre-populate trapezoid corners from the previously
                   // accepted crop and apply the previously accepted user rotation, so the
@@ -537,6 +564,7 @@ public class CropFragment extends Fragment {
         (v, insets) -> {
           UIUtils.adjustTextViewTopMarginForStatusBar(binding.textCrop, 8);
           UIUtils.adjustMarginForSystemInsets(binding.cropButtonContainer, 80);
+          UIUtils.adjustMarginForSystemInsets(binding.batchPreviewButtonContainer, 8);
           return insets;
         });
 
@@ -705,6 +733,7 @@ public class CropFragment extends Fragment {
     } else if (item.hasUri()) {
       if (cameraViewModel != null) {
         cameraViewModel.setImagePath(null);
+        cameraViewModel.setImageUri(item.uri());
         cameraViewModel.setImageSourceIsImported(true);
       }
       loadImageFromUri(item.uri());
@@ -996,6 +1025,9 @@ public class CropFragment extends Fragment {
         try {
           CropPolygonState poly = binding.trapezoidSelection.getPolygonState();
           cropViewModel.setPolygonState(poly);
+          // Keep the active multi-shape slot in sync with the accepted geometry so the next
+          // batch page reuses this shape (and so switching slots restores the accepted one).
+          saveActiveShapeFromView();
         } catch (Throwable ignore) {
           // Best-effort; failure is non-critical
         }
@@ -1028,6 +1060,7 @@ public class CropFragment extends Fragment {
    */
   private void showCropMode() {
     binding.croppedImage.setVisibility(View.GONE);
+    binding.batchPreviewButtonContainer.setVisibility(View.GONE);
     binding.imageToCrop.setVisibility(View.VISIBLE);
     binding.trapezoidSelection.setVisibility(View.VISIBLE);
     binding.cropButtonContainer.setVisibility(View.VISIBLE);
@@ -1052,7 +1085,59 @@ public class CropFragment extends Fragment {
     binding.getRoot().post(this::updateTrapezoidHintInset);
     binding.textCrop.setText(
         R.string.adjust_the_trapezoid_corners_to_select_the_area_to_crop_then_tap_the_crop_button);
-    updateModeLabel(binding.trapezoidSelection.getInteractionMode());
+  }
+
+  private void showBatchPreviewMode() {
+    if (binding == null) return;
+    Bitmap cropped = cropViewModel.getImageBitmap().getValue();
+    if (cropped != null) binding.croppedImage.setImageBitmap(cropped);
+    binding.croppedImage.setVisibility(View.VISIBLE);
+    binding.imageToCrop.setVisibility(View.GONE);
+    binding.trapezoidSelection.setVisibility(View.GONE);
+    binding.cropButtonContainer.setVisibility(View.GONE);
+    binding.toolbarStrip.setVisibility(View.GONE);
+    binding.batchPreviewButtonContainer.setVisibility(View.VISIBLE);
+    if (batchPreviewBackCallback != null) batchPreviewBackCallback.setEnabled(true);
+    binding.textCrop.setText(R.string.batch_preview_hint);
+  }
+
+  private void recropBatchItem() {
+    if (binding == null) return;
+    if (batchPreviewBackCallback != null) batchPreviewBackCallback.setEnabled(false);
+    binding.batchPreviewButtonContainer.setVisibility(View.GONE);
+    cropViewModel.setImageCropped(false);
+    Bitmap original = cropViewModel.getOriginalImageBitmap().getValue();
+    if (original != null) {
+      cropViewModel.setUserRotationDegrees(0);
+      cropViewModel.setImageBitmap(original);
+    } else {
+      showCropMode();
+    }
+  }
+
+  private void acceptBatchCrop() {
+    if (!isAdded() || getView() == null) return;
+    if (batchPreviewBackCallback != null) batchPreviewBackCallback.setEnabled(false);
+    try {
+      saveCurrentCropToSession();
+      if (batchQueueViewModel == null || !batchQueueViewModel.isBatchActive()) return;
+      BatchItem next = batchQueueViewModel.dequeue();
+      if (next != null) {
+        loadNextBatchItem(next);
+      } else {
+        batchQueueViewModel.setActive(false);
+        cropViewModel.resetShapeStore();
+        NavOptions batchNavOptions =
+            new NavOptions.Builder()
+                .setLaunchSingleTop(true)
+                .setPopUpTo(R.id.navigation_camera, false)
+                .build();
+        Navigation.findNavController(requireView())
+            .navigate(R.id.navigation_export, null, batchNavOptions);
+      }
+    } catch (Throwable ignored) {
+      // Best-effort; failure is non-critical
+    }
   }
 
   private void navigateAfterCrop() {
@@ -1189,25 +1274,15 @@ public class CropFragment extends Fragment {
         }
         return;
       }
-      // --- BATCH MODE: save current crop to session, then loop to next item or export ---
+      // --- BATCH MODE: show preview so user can verify or re-crop before advancing ---
       if (batchQueueViewModel != null && batchQueueViewModel.isBatchActive()) {
-        saveCurrentCropToSession();
-        BatchItem next = batchQueueViewModel.dequeue();
-        if (next != null) {
-          loadNextBatchItem(next);
-        } else {
-          batchQueueViewModel.setActive(false);
-          NavOptions batchNavOptions =
-              new NavOptions.Builder()
-                  .setLaunchSingleTop(true)
-                  .setPopUpTo(R.id.navigation_camera, false)
-                  .build();
-          Navigation.findNavController(requireView())
-              .navigate(R.id.navigation_export, null, batchNavOptions);
-        }
+        showBatchPreviewMode();
         return;
       }
       // --- END BATCH MODE ---
+
+      // Single-page (or non-batch) scan finished — drop multi-shape presets.
+      cropViewModel.resetShapeStore();
 
       android.content.SharedPreferences prefs =
           requireContext()
@@ -1364,7 +1439,6 @@ public class CropFragment extends Fragment {
           }
           binding.trapezoidSelection.setInteractionMode(mode);
           applyVertexToggleVisuals();
-          updateModeLabel(mode);
           int msgRes;
           switch (vertexCycleState) {
             case 1:  msgRes = R.string.crop_vertex_add;      break;
@@ -1416,7 +1490,6 @@ public class CropFragment extends Fragment {
     else if (mode != CropInteractionMode.COLUMNAR_SPLIT) vertexCycleState = 0;
     applyVertexToggleVisuals();
     setModeButtonActive(binding.cropColumnarSplitButton, mode == CropInteractionMode.COLUMNAR_SPLIT);
-    updateModeLabel(mode);
   }
 
   private void setModeButtonActive(android.widget.ImageButton btn, boolean active) {
@@ -1434,18 +1507,6 @@ public class CropFragment extends Fragment {
     androidx.core.widget.ImageViewCompat.setImageTintList(
         btn, android.content.res.ColorStateList.valueOf(color));
     btn.setAlpha(active ? 1f : 0.6f);
-  }
-
-  private void updateModeLabel(CropInteractionMode mode) {
-    if (binding == null) return;
-    int strRes;
-    switch (mode) {
-      case ADD_VERTEX:     strRes = R.string.crop_mode_add_vertex;     break;
-      case REMOVE_VERTEX:  strRes = R.string.crop_mode_remove_vertex;  break;
-      case COLUMNAR_SPLIT: strRes = R.string.crop_mode_columnar_split; break;
-      default:             strRes = R.string.crop_mode_standard;       break;
-    }
-    binding.cropModeLabel.setText(strRes);
   }
 
   private void showToolbarToast(String msg) {
@@ -1470,6 +1531,147 @@ public class CropFragment extends Fragment {
     binding.cropRedoButton.setAlpha(0.3f);
     binding.cropUndoButton.setOnClickListener(v -> binding.trapezoidSelection.undo());
     binding.cropRedoButton.setOnClickListener(v -> binding.trapezoidSelection.redo());
+  }
+
+  /**
+   * Builds the numbered shape-preset buttons + trailing add control. Defaults to one reusable
+   * shape; the user can add more for alternating book pages (left/right/…).
+   */
+  private void setupShapeSlots() {
+    if (binding == null || cropViewModel == null) return;
+    cropViewModel
+        .getShapeStoreVersion()
+        .observe(getViewLifecycleOwner(), v -> rebuildShapeButtons());
+    rebuildShapeButtons();
+  }
+
+  private void rebuildShapeButtons() {
+    if (binding == null || cropViewModel == null) return;
+    android.widget.LinearLayout row = binding.cropShapesRow;
+    row.removeAllViews();
+    CropShapeStore store = cropViewModel.getShapeStore();
+    final float density = getResources().getDisplayMetrics().density;
+    final int sizePx = Math.round(48f * density);
+    final int selected = store.getSelectedIndex();
+
+    int colorPrimary;
+    int colorNormal;
+    try {
+      android.util.TypedValue tv = new android.util.TypedValue();
+      requireContext().getTheme().resolveAttribute(androidx.appcompat.R.attr.colorPrimary, tv, true);
+      colorPrimary =
+          androidx.core.content.ContextCompat.getColor(requireContext(), tv.resourceId);
+      requireContext().getTheme().resolveAttribute(androidx.appcompat.R.attr.colorControlNormal, tv, true);
+      colorNormal =
+          androidx.core.content.ContextCompat.getColor(requireContext(), tv.resourceId);
+    } catch (Throwable t) {
+      colorPrimary = 0xFF6200EE;
+      colorNormal = 0xFF757575;
+    }
+
+    for (int i = 0; i < store.size(); i++) {
+      final int index = i;
+      android.widget.TextView btn = new android.widget.TextView(requireContext());
+      btn.setText(String.valueOf(i + 1));
+      btn.setGravity(android.view.Gravity.CENTER);
+      btn.setTextSize(14f);
+      btn.setTypeface(null, i == selected ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+      btn.setTextColor(i == selected ? colorPrimary : colorNormal);
+      try {
+        android.util.TypedValue out = new android.util.TypedValue();
+        if (requireContext().getTheme().resolveAttribute(
+            android.R.attr.selectableItemBackgroundBorderless, out, true)) {
+          btn.setBackgroundResource(out.resourceId);
+        }
+      } catch (Throwable ignore) {
+        // Best-effort
+      }
+      android.widget.LinearLayout.LayoutParams lp =
+          new android.widget.LinearLayout.LayoutParams(sizePx, sizePx);
+      btn.setLayoutParams(lp);
+      btn.setContentDescription(getString(R.string.crop_shape_slot_cd, i + 1));
+      btn.setOnClickListener(v -> selectCropShape(index));
+      row.addView(btn);
+    }
+
+    android.widget.ImageButton add = new android.widget.ImageButton(requireContext());
+    add.setImageResource(R.drawable.ic_add);
+    try {
+      android.util.TypedValue out = new android.util.TypedValue();
+      if (requireContext().getTheme().resolveAttribute(
+          android.R.attr.selectableItemBackgroundBorderless, out, true)) {
+        add.setBackgroundResource(out.resourceId);
+      }
+      add.setColorFilter(colorNormal);
+    } catch (Throwable ignore) {
+      // Best-effort
+    }
+    android.widget.LinearLayout.LayoutParams addLp =
+        new android.widget.LinearLayout.LayoutParams(sizePx, sizePx);
+    add.setLayoutParams(addLp);
+    add.setContentDescription(getString(R.string.crop_shape_add_cd));
+    add.setEnabled(store.canAdd());
+    add.setAlpha(store.canAdd() ? 1f : 0.3f);
+    add.setOnClickListener(v -> addCropShape());
+    row.addView(add);
+  }
+
+  /** Persists the live trapezoid + undo/redo into the currently selected shape slot. */
+  private void saveActiveShapeFromView() {
+    if (binding == null || cropViewModel == null) return;
+    CropShapeSlot slot = cropViewModel.getShapeStore().getSelected();
+    try {
+      slot.polygon = binding.trapezoidSelection.getPolygonState().copy();
+      TrapezoidSelectionView.HistorySnapshot hist = binding.trapezoidSelection.exportHistory();
+      slot.undo.clear();
+      slot.redo.clear();
+      slot.undo.addAll(hist.undo);
+      slot.redo.addAll(hist.redo);
+    } catch (Throwable t) {
+      android.util.Log.w(TAG, "saveActiveShapeFromView failed: " + t.getMessage());
+    }
+  }
+
+  private void applyShapeSlotToView(@androidx.annotation.NonNull CropShapeSlot slot) {
+    if (binding == null) return;
+    if (slot.polygon != null) {
+      binding.trapezoidSelection.restorePolygonState(slot.polygon);
+    }
+    binding.trapezoidSelection.importHistory(
+        new TrapezoidSelectionView.HistorySnapshot(
+            new java.util.ArrayDeque<>(slot.undo), new java.util.ArrayDeque<>(slot.redo)));
+  }
+
+  private void selectCropShape(int index) {
+    if (binding == null || cropViewModel == null) return;
+    CropShapeStore store = cropViewModel.getShapeStore();
+    if (index < 0 || index >= store.size()) return;
+    if (index == store.getSelectedIndex()) return;
+    saveActiveShapeFromView();
+    store.select(index);
+    applyShapeSlotToView(store.getSelected());
+    cropViewModel.notifyShapeStoreChanged();
+    showToolbarToast(getString(R.string.toast_crop_shape_selected, index + 1));
+  }
+
+  private void addCropShape() {
+    if (binding == null || cropViewModel == null) return;
+    CropShapeStore store = cropViewModel.getShapeStore();
+    if (!store.canAdd()) return;
+    saveActiveShapeFromView();
+    CropPolygonState seed = null;
+    try {
+      seed = binding.trapezoidSelection.getPolygonState().copy();
+    } catch (Throwable ignore) {
+      // Best-effort; new slot may start empty
+    }
+    int idx = store.addShape(seed);
+    if (idx < 0) return;
+    // New shape starts with a clean undo/redo stack; geometry already matches the seed on-screen.
+    binding.trapezoidSelection.clearHistory();
+    store.getSelected().clearHistory();
+    cropViewModel.notifyShapeStoreChanged();
+    showToolbarToast(getString(R.string.toast_crop_shape_added, idx + 1));
   }
 
   private String snapModeToast(AngleSnapMode mode) {

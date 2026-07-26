@@ -531,6 +531,8 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     binding.buttonStartCropping.setOnClickListener(
         v -> {
           if (batchCapturedUris.isEmpty()) return;
+          // Fresh batch scan — drop any leftover multi-shape presets from a prior session.
+          if (cropViewModel != null) cropViewModel.resetShapeStore();
           // Activate batch queue and populate with all captured URIs
           if (batchQueueViewModel != null) {
             batchQueueViewModel.setActive(true);
@@ -725,6 +727,11 @@ public class CameraFragment extends Fragment implements SensorEventListener {
     binding.buttonConfirm.setOnClickListener(
         v -> {
           if (!isAdded()) return;
+          // Fresh single scan (not mid-batch) — clear multi-shape presets.
+          if (cropViewModel != null
+              && (batchQueueViewModel == null || !batchQueueViewModel.isBatchActive())) {
+            cropViewModel.resetShapeStore();
+          }
           cropViewModel.setImageCropped(false);
           boolean skipOcr = false;
           boolean skipCropping = false;
@@ -2103,6 +2110,11 @@ public class CameraFragment extends Fragment implements SensorEventListener {
 
               cropViewModel.setImageCropped(false);
               cropViewModel.setImageBitmap(null);
+              // Fresh single capture — drop multi-shape presets. Skip when mid-batch
+              // (e.g. Export "capture next") so left/right shapes can continue.
+              if (batchQueueViewModel == null || !batchQueueViewModel.isBatchActive()) {
+                cropViewModel.resetShapeStore();
+              }
 
               boolean skipOcr = false;
               boolean skipCropping = false;
@@ -4133,6 +4145,11 @@ public class CameraFragment extends Fragment implements SensorEventListener {
         cropViewModel.setCaptureRotationDegrees(0);
         cropViewModel.setImageCropped(false);
         cropViewModel.setImageBitmap(null);
+        // Fresh import (not already in an active batch) drops multi-shape presets.
+        // New batches reset explicitly when setActive(true) + enqueue runs.
+        if (batchQueueViewModel == null || !batchQueueViewModel.isBatchActive()) {
+          cropViewModel.resetShapeStore();
+        }
       }
       cameraViewModel.setImagePath(null);
       cameraViewModel.setImageUri(uri);
@@ -4192,6 +4209,7 @@ public class CameraFragment extends Fragment implements SensorEventListener {
               }
               // Activate batch mode and queue remaining items after the first
               if (batchQueueViewModel != null) {
+                if (cropViewModel != null) cropViewModel.resetShapeStore();
                 batchQueueViewModel.setActive(true);
                 List<de.schliweb.makeacopy.ui.batch.BatchItem> queue = new ArrayList<>();
                 for (int i = 1; i < sorted.size(); i++) {
@@ -4259,6 +4277,7 @@ public class CameraFragment extends Fragment implements SensorEventListener {
           } else {
             // Queue additional pages; process the first one normally
             if (batchQueueViewModel != null) {
+              if (cropViewModel != null) cropViewModel.resetShapeStore();
               batchQueueViewModel.setActive(true);
               List<de.schliweb.makeacopy.ui.batch.BatchItem> queue = new ArrayList<>();
               for (int i = 1; i < bitmaps.size(); i++) {
@@ -4335,6 +4354,10 @@ public class CameraFragment extends Fragment implements SensorEventListener {
       cropViewModel.setUserRotationDegrees(0);
       cropViewModel.setCaptureRotationDegrees(0);
       cropViewModel.setImageCropped(false);
+      // Multi-page PDF already reset when the batch was activated; single-page PDF is a fresh scan.
+      if (batchQueueViewModel == null || !batchQueueViewModel.isBatchActive()) {
+        cropViewModel.resetShapeStore();
+      }
       cropViewModel.setImageBitmap(bitmap);
       cropViewModel.setOriginalImageBitmap(bitmap);
       cropViewModel.setImageLoaded(true);

@@ -1484,13 +1484,77 @@ public class TrapezoidSelectionView extends View {
         xs, ys, edgeIndex)) {
       return;
     }
-    if (!CropEdgeGeometry.isQuadValid(xs, ys)) {
-      return;
-    }
     int a = edgeIndex;
     int b = (edgeIndex + 1) % 4;
+
+    // Determine which inserted list belongs to this edge.
+    List<float[]> insertedList;
+    switch (edgeIndex) {
+      case 0: insertedList = topInserted; break;
+      case 1: insertedList = rightInserted; break;
+      case 2: insertedList = bottomInserted; break;
+      case 3: insertedList = leftInserted; break;
+      default: insertedList = null;
+    }
+
+    // Re-project any inserted vertices onto the new (snapped) edge line.
+    int w = getWidth(), h = getHeight();
+    float ax = xs[a], ay = ys[a], bx = xs[b], by = ys[b];
+    List<float[]> projectedRel = new ArrayList<>();
+    if (insertedList != null && !insertedList.isEmpty()) {
+      for (float[] rel : insertedList) {
+        PointF abs = relativeToAbsolute(rel[0], rel[1], w, h);
+        float[] proj = de.schliweb.makeacopy.ui.crop.geom.PolyGeom.projectOntoLine(
+            abs.x, abs.y, ax, ay, bx, by);
+        projectedRel.add(absoluteToRelative(proj[0], proj[1], w, h));
+      }
+    }
+
+    // Build candidate full-polygon for convexity check.
+    // Temporarily write corners to validate the whole n-vertex polygon.
+    PointF savedA = new PointF(corners[a].x, corners[a].y);
+    PointF savedB = new PointF(corners[b].x, corners[b].y);
+    corners[a].set(xs[a], ys[a]);
+    corners[b].set(xs[b], ys[b]);
+    // Temporarily apply projected inserted vertices.
+    List<float[]> savedInserted = new ArrayList<>();
+    if (insertedList != null) {
+      for (float[] rel : insertedList) savedInserted.add(new float[]{rel[0], rel[1]});
+      for (int i = 0; i < projectedRel.size(); i++) {
+        insertedList.get(i)[0] = projectedRel.get(i)[0];
+        insertedList.get(i)[1] = projectedRel.get(i)[1];
+      }
+    }
+    float[][] verts = getClockwiseVertices();
+    double[] vxs = new double[verts.length];
+    double[] vys = new double[verts.length];
+    for (int i = 0; i < verts.length; i++) {
+      vxs[i] = verts[i][0];
+      vys[i] = verts[i][1];
+    }
+    boolean valid = de.schliweb.makeacopy.ui.crop.geom.PolyGeom.isSimpleConvex(
+        vxs, vys, verts.length);
+    // Revert temporary changes.
+    corners[a].set(savedA.x, savedA.y);
+    corners[b].set(savedB.x, savedB.y);
+    if (insertedList != null) {
+      for (int i = 0; i < savedInserted.size(); i++) {
+        insertedList.get(i)[0] = savedInserted.get(i)[0];
+        insertedList.get(i)[1] = savedInserted.get(i)[1];
+      }
+    }
+
+    if (!valid) return;
+
+    // Commit: update corners then write back projected inserted vertices.
     updateCorner(a, xs[a], ys[a]);
     updateCorner(b, xs[b], ys[b]);
+    if (insertedList != null) {
+      for (int i = 0; i < projectedRel.size(); i++) {
+        insertedList.get(i)[0] = projectedRel.get(i)[0];
+        insertedList.get(i)[1] = projectedRel.get(i)[1];
+      }
+    }
     snapHighlightEdgeIndex = edgeIndex;
   }
 

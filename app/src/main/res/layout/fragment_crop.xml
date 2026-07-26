@@ -83,9 +83,52 @@
             android:scaleType="fitCenter"
             android:visibility="gone"
             app:layout_constraintTop_toBottomOf="@id/workflow_stepper"
-            app:layout_constraintBottom_toTopOf="@id/crop_button_container"
+            app:layout_constraintBottom_toTopOf="@id/batch_preview_button_container"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Batch preview buttons: Re-crop + Accept (only visible during batch preview) -->
+    <LinearLayout
+            android:id="@+id/batch_preview_button_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:background="?attr/colorSurfaceContainer"
+            android:padding="12dp"
+            android:elevation="8dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="8dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent">
+
+        <Button
+                android:id="@+id/button_batch_recrop"
+                style="@style/Widget.MakeACopy.Button.Tonal"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginEnd="12dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/batch_preview_recrop"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+        <Button
+                android:id="@+id/button_batch_accept"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/batch_preview_accept"
+                android:maxLines="1"
+                android:ellipsize="end" />
+    </LinearLayout>
 
     <!-- Crop-Buttons (Back + Crop) im Crop-Mode sichtbar -->
     <LinearLayout
@@ -156,18 +199,23 @@
                     android:orientation="horizontal"
                     android:gravity="center_vertical">
 
-                <TextView
-                        android:id="@+id/crop_mode_label"
+                <!-- Multi-shape presets: numbered slots + add (batch left/right reuse) -->
+                <LinearLayout
+                        android:id="@+id/crop_shapes_row"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:orientation="horizontal"
                         android:gravity="center_vertical"
-                        android:paddingStart="8dp"
-                        android:paddingEnd="4dp"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        android:maxLines="1"
-                        android:text="@string/crop_mode_standard"
-                        android:textColor="?attr/colorPrimary"/>
+                        android:paddingStart="2dp"
+                        android:paddingEnd="2dp"/>
+
+                <!-- Divider after shape presets -->
+                <View
+                        android:layout_width="1dp"
+                        android:layout_height="32dp"
+                        android:background="?attr/colorOutlineVariant"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"/>
 
                 <!-- Angle-snap cycle (FREE → RIGHT_ANGLE → PARALLELOGRAM) -->
                 <ImageButton

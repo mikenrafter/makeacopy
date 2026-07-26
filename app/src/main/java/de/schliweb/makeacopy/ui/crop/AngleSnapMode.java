@@ -22,9 +22,9 @@ public enum AngleSnapMode {
    */
   RIGHT_ANGLE,
   /**
-   * Parallelogram constraint: opposite edges are always kept parallel. Dragging any edge
-   * translates the opposite edge by the same delta; dragging a corner moves the opposite corner
-   * by the same delta so all four interior angles are preserved as-is.
+   * Parallelogram angle-snap: the actively adjusted edge is snapped to the same angle as its
+   * opposing edge ({@code opposite(i) = (i + n/2) % n}; for the outer quad, 0↔2 and 1↔3). Opposing
+   * edges are not translated in lockstep.
    */
   PARALLELOGRAM;
 

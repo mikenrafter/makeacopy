@@ -142,8 +142,9 @@ public final class CropEdgeGeometry {
    * motion has no effect; the edge length and direction are preserved exactly.
    *
    * <p>When {@code mirrorOpposite} is {@code true}, the two corners of the opposite edge
-   * {@code (edgeIndex+2)%4} are also translated by the same delta, maintaining a parallelogram
-   * shape.
+   * {@code (edgeIndex+2)%4} are also translated by the same delta. Prefer angle-matching via
+   * {@link de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap} for parallelogram snap mode; this
+   * lockstep mirror is retained for compatibility only.
    *
    * <p>If the resulting quadrilateral fails {@link #isQuadValid}, the move is rejected and the
    * input corners are returned unchanged.

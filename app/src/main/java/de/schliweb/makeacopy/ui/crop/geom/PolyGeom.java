@@ -32,6 +32,19 @@ public final class PolyGeom {
   }
 
   /**
+   * Projects point (px, py) onto the infinite line through (ax, ay)→(bx, by).
+   * Returns {px, py} unchanged if the line is degenerate (A == B).
+   */
+  public static float[] projectOntoLine(
+      float px, float py, float ax, float ay, float bx, float by) {
+    double dx = bx - ax, dy = by - ay;
+    double len2 = dx * dx + dy * dy;
+    if (len2 < 1e-12) return new float[]{px, py};
+    double t = ((px - ax) * dx + (py - ay) * dy) / len2;
+    return new float[]{(float) (ax + t * dx), (float) (ay + t * dy)};
+  }
+
+  /**
    * Maps a clockwise polygon index back to the internal vertex ID used by TrapezoidSelectionView.
    *
    * <p>Internal IDs: 0-3 = outer corners (TL/TR/BR/BL), 100+i = topInserted[i],

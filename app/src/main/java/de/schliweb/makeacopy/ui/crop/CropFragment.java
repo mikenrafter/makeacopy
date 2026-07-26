@@ -35,7 +35,7 @@ import de.schliweb.makeacopy.databinding.FragmentCropBinding;
 import de.schliweb.makeacopy.ui.crop.AngleSnapMode;
 import de.schliweb.makeacopy.ui.crop.CropInteractionMode;
 import de.schliweb.makeacopy.ui.crop.CropPolygonState;
-import de.schliweb.makeacopy.ui.crop.EdgeLengthLockMode;
+import de.schliweb.makeacopy.ui.crop.EdgeAdjustmentMode;
 import de.schliweb.makeacopy.ui.batch.BatchItem;
 import de.schliweb.makeacopy.ui.batch.BatchQueueViewModel;
 import de.schliweb.makeacopy.ui.camera.CameraViewModel;
@@ -2050,34 +2050,39 @@ public class CropFragment extends Fragment {
   // ── Task 3b: Edge-length lock button ──────────────────────────────────────
 
   private void setupEdgeLockButton() {
-    EdgeLengthLockMode initial = CropPrefsHelper.getEdgeLengthLockMode(requireContext());
-    binding.trapezoidSelection.setEdgeLengthLockMode(initial);
+    EdgeAdjustmentMode initial = CropPrefsHelper.getEdgeAdjustmentMode(requireContext());
+    binding.trapezoidSelection.setEdgeAdjustmentMode(initial);
     applyEdgeLockVisuals(initial);
     binding.cropEdgeLockButton.setOnClickListener(
         v -> {
-          EdgeLengthLockMode cur = CropPrefsHelper.getEdgeLengthLockMode(requireContext());
-          EdgeLengthLockMode next;
-          if (cur == EdgeLengthLockMode.NONE) next = EdgeLengthLockMode.LOCK_HORIZONTAL;
-          else if (cur == EdgeLengthLockMode.LOCK_HORIZONTAL) next = EdgeLengthLockMode.LOCK_VERTICAL;
-          else if (cur == EdgeLengthLockMode.LOCK_VERTICAL) next = EdgeLengthLockMode.FREEFORM;
-          else next = EdgeLengthLockMode.NONE;
-          CropPrefsHelper.setEdgeLengthLockMode(requireContext(), next);
-          binding.trapezoidSelection.setEdgeLengthLockMode(next);
+          EdgeAdjustmentMode cur = CropPrefsHelper.getEdgeAdjustmentMode(requireContext());
+          EdgeAdjustmentMode next = cur.next();
+          CropPrefsHelper.setEdgeAdjustmentMode(requireContext(), next);
+          binding.trapezoidSelection.setEdgeAdjustmentMode(next);
           applyEdgeLockVisuals(next);
         });
   }
 
-  private void applyEdgeLockVisuals(EdgeLengthLockMode mode) {
+  private void applyEdgeLockVisuals(EdgeAdjustmentMode mode) {
     if (binding == null) return;
     int iconRes;
     switch (mode) {
-      case LOCK_HORIZONTAL: iconRes = R.drawable.ic_lock_horizontal; break;
-      case LOCK_VERTICAL:   iconRes = R.drawable.ic_lock_vertical;   break;
-      case FREEFORM:        iconRes = R.drawable.ic_edge_freeform;   break;
-      default:              iconRes = R.drawable.ic_lock_none;        break;
+      case PARALLEL_RAIL_SCALE:
+        iconRes = R.drawable.ic_edge_parallel_rail;
+        break;
+      case THROUGHLINE_RAIL_SCALE:
+        iconRes = R.drawable.ic_edge_throughline;
+        break;
+      case FREE:
+        iconRes = R.drawable.ic_edge_freeform;
+        break;
+      case PERP_RAIL_SCALE:
+      default:
+        iconRes = R.drawable.ic_edge_perp_rail;
+        break;
     }
     binding.cropEdgeLockButton.setImageResource(iconRes);
-    boolean active = mode != EdgeLengthLockMode.NONE;
+    boolean active = mode != EdgeAdjustmentMode.PERP_RAIL_SCALE;
     binding.cropEdgeLockButton.setSelected(active);
     setModeButtonActive(binding.cropEdgeLockButton, active);
   }
@@ -2356,12 +2361,17 @@ public class CropFragment extends Fragment {
     }
   }
 
-  private String edgeLockModeToast(EdgeLengthLockMode mode) {
+  private String edgeLockModeToast(EdgeAdjustmentMode mode) {
     switch (mode) {
-      case LOCK_HORIZONTAL: return getString(R.string.toast_edge_lock_horizontal);
-      case LOCK_VERTICAL:   return getString(R.string.toast_edge_lock_vertical);
-      case FREEFORM:        return getString(R.string.toast_edge_freeform_on);
-      default:              return getString(R.string.toast_edge_lock_none);
+      case PARALLEL_RAIL_SCALE:
+        return getString(R.string.toast_edge_parallel_rail);
+      case THROUGHLINE_RAIL_SCALE:
+        return getString(R.string.toast_edge_throughline_rail);
+      case FREE:
+        return getString(R.string.toast_edge_freeform_on);
+      case PERP_RAIL_SCALE:
+      default:
+        return getString(R.string.toast_edge_perp_rail);
     }
   }
 

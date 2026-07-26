@@ -229,7 +229,7 @@
                         app:tint="?attr/colorControlNormal"
                         app:tooltipText="@string/crop_snap_toggle_cd"/>
 
-                <!-- Edge-length lock cycle (NONE → LOCK_HORIZONTAL → LOCK_VERTICAL) -->
+                <!-- Edge movement mode cycle (PERP → PARALLEL → THROUGHLINE → FREE) -->
                 <ImageButton
                         android:id="@+id/crop_edge_lock_button"
                         android:layout_width="48dp"
@@ -237,7 +237,7 @@
                         android:background="?attr/selectableItemBackgroundBorderless"
                         android:contentDescription="@string/crop_edge_lock_cd"
                         android:padding="8dp"
-                        android:src="@drawable/ic_lock_none"
+                        android:src="@drawable/ic_edge_perp_rail"
                         app:tint="?attr/colorControlNormal"
                         app:tooltipText="@string/crop_edge_lock_cd"/>
 

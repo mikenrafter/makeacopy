@@ -173,6 +173,38 @@ public class PolyGeomTest {
     assertEquals(3f, result[1], 1e-4f);
   }
 
+  // ---------------------------------------------------------------------------
+  // getEdgeThroughlinePairs
+  // ---------------------------------------------------------------------------
+
+  @Test
+  public void getEdgeThroughlinePairs_simpleQuad() {
+    // nTop=0, nRight=0, nBot=0, nLeft=0 → 4 edges, 0↔2 and 1↔3
+    int[] pairs = PolyGeom.getEdgeThroughlinePairs(0, 0, 0, 0);
+    assertEquals(4, pairs.length);
+    assertEquals(2, pairs[0]); assertEquals(3, pairs[1]);
+    assertEquals(0, pairs[2]); assertEquals(1, pairs[3]);
+  }
+
+  @Test
+  public void getEdgeThroughlinePairs_sixVertex() {
+    // nTop=1, nRight=0, nBot=1, nLeft=0 → 6 edges
+    // A(0)↔E(4), B(1)↔D(3), C(2)↔F(5)
+    int[] pairs = PolyGeom.getEdgeThroughlinePairs(1, 0, 1, 0);
+    assertEquals(6, pairs.length);
+    assertEquals(4, pairs[0]); assertEquals(3, pairs[1]); assertEquals(5, pairs[2]);
+    assertEquals(1, pairs[3]); assertEquals(0, pairs[4]); assertEquals(2, pairs[5]);
+  }
+
+  @Test
+  public void getEdgeThroughlinePairs_symmetry() {
+    // Verify pairs[pairs[i]] == i for all i
+    int[] pairs = PolyGeom.getEdgeThroughlinePairs(2, 1, 2, 1);
+    for (int i = 0; i < pairs.length; i++) {
+      if (pairs[i] >= 0) assertEquals(i, pairs[pairs[i]]);
+    }
+  }
+
   @Test
   public void clockwiseIndexToInternalId_2top_2bot_reversesMappingCorrectly() {
     // nTop=2, nRight=0, nBot=2, nLeft=0 → total 8

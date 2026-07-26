@@ -77,4 +77,46 @@ public final class PolyGeom {
       return 400 + (nLeft - 1 - (cwIdx - nTop - nRight - nBot - 4));
     return -1;
   }
+
+  /**
+   * Returns a mapping from each CW edge index to its structurally-paired opposite edge index.
+   *
+   * <p>Edges on the top side pair with edges on the bottom side (reversed), and right pairs with
+   * left (reversed). Each side has (n_side + 1) sub-segment edges. An edge at natural position k
+   * on a side pairs with position k on the opposite side, using the inverted-offset convention that
+   * accounts for the reversed traversal of bottom/left in CW order.
+   *
+   * <p>Pairing formula:
+   * <ul>
+   *   <li>Top edge at CW index k → bottom CW index = nTop + nRight + 2 + (nBot - k)
+   *   <li>Right edge at CW index nTop + 1 + k → left CW index = nTop + nRight + nBot + 3 + (nLeft - k)
+   * </ul>
+   *
+   * @return array of length (total CW edges) where result[i] = paired CW edge index
+   */
+  public static int[] getEdgeThroughlinePairs(int nTop, int nRight, int nBot, int nLeft) {
+    int totalEdges = (nTop + 1) + (nRight + 1) + (nBot + 1) + (nLeft + 1);
+    int[] pairs = new int[totalEdges];
+    java.util.Arrays.fill(pairs, -1);
+
+    // Top side: nTop+1 edges at CW indices 0..nTop
+    // Bottom side: nBot+1 edges at CW indices (nTop+nRight+2)..(nTop+nRight+nBot+2)
+    for (int k = 0; k <= nTop; k++) {
+      int topIdx = k;
+      int botIdx = nTop + nRight + 2 + (nBot - k);
+      pairs[topIdx] = botIdx;
+      pairs[botIdx] = topIdx;
+    }
+
+    // Right side: nRight+1 edges at CW indices (nTop+1)..(nTop+nRight+1)
+    // Left side: nLeft+1 edges at CW indices (nTop+nRight+nBot+3)..(nTop+nRight+nBot+nLeft+3)
+    for (int k = 0; k <= nRight; k++) {
+      int rightIdx = nTop + 1 + k;
+      int leftIdx = nTop + nRight + nBot + 3 + (nLeft - k);
+      pairs[rightIdx] = leftIdx;
+      pairs[leftIdx] = rightIdx;
+    }
+
+    return pairs;
+  }
 }

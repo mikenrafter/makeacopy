@@ -31,6 +31,7 @@ public final class CropPrefsHelper {
   static final String KEY_SNAP_RIGHT_ANGLE = "snap_right_angle";
   public static final String KEY_ANGLE_SNAP_MODE = "angle_snap_mode";
   public static final String KEY_EDGE_LENGTH_LOCK = "edge_length_lock_mode";
+  private static final String KEY_EDGE_ADJUSTMENT_MODE = "edge_adjustment_mode";
 
   /** Lower bound for {@code min(w,h)/max(w,h)} of a custom ratio (i.e., up to 1:20). */
   static final double CUSTOM_MIN_RATIO = 0.05;
@@ -168,6 +169,40 @@ public final class CropPrefsHelper {
   public static void setEdgeLengthLockMode(
       @NonNull Context ctx, @NonNull EdgeLengthLockMode mode) {
     prefs(ctx).edit().putString(KEY_EDGE_LENGTH_LOCK, mode.name()).apply();
+  }
+
+  /**
+   * Returns the persisted {@link EdgeAdjustmentMode}. If the new key is absent but the legacy
+   * {@code edge_length_lock_mode} key is present, a one-shot migration is performed.
+   */
+  @NonNull
+  public static EdgeAdjustmentMode getEdgeAdjustmentMode(@NonNull Context ctx) {
+    SharedPreferences p = prefs(ctx);
+    if (!p.contains(KEY_EDGE_ADJUSTMENT_MODE) && p.contains(KEY_EDGE_LENGTH_LOCK)) {
+      String old = p.getString(KEY_EDGE_LENGTH_LOCK, null);
+      EdgeAdjustmentMode migrated = migrateEdgeLengthLockName(old);
+      p.edit().putString(KEY_EDGE_ADJUSTMENT_MODE, migrated.name()).apply();
+      return migrated;
+    }
+    String name = p.getString(KEY_EDGE_ADJUSTMENT_MODE, null);
+    if (name == null) return EdgeAdjustmentMode.PERP_RAIL_SCALE;
+    try {
+      return EdgeAdjustmentMode.valueOf(name);
+    } catch (IllegalArgumentException ignored) {
+      return EdgeAdjustmentMode.PERP_RAIL_SCALE;
+    }
+  }
+
+  /** Persists the {@link EdgeAdjustmentMode} selection. */
+  public static void setEdgeAdjustmentMode(@NonNull Context ctx, @NonNull EdgeAdjustmentMode mode) {
+    prefs(ctx).edit().putString(KEY_EDGE_ADJUSTMENT_MODE, mode.name()).apply();
+  }
+
+  /** Package-private for testing. Maps old EdgeLengthLockMode name to EdgeAdjustmentMode. */
+  static EdgeAdjustmentMode migrateEdgeLengthLockName(String oldName) {
+    if ("FREEFORM".equals(oldName)) return EdgeAdjustmentMode.FREE;
+    // NONE, LOCK_HORIZONTAL, LOCK_VERTICAL, unknown → default
+    return EdgeAdjustmentMode.PERP_RAIL_SCALE;
   }
 
   /** True iff the supplied (w, h) form a valid custom ratio (>0 and within 1:1 .. 1:20). */

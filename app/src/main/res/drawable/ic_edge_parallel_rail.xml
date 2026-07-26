@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PARALLEL_RAIL_SCALE: tangential drag translates; perpendicular drag scales.
+  Horizontal edge + along-edge translate arrows + outward scale ticks.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Active edge. -->
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M6,12 L18,12" />
+
+    <!-- Endpoints. -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M6,12m-1.8,0a1.8,1.8 0,1,1 3.6,0a1.8,1.8 0,1,1 -3.6,0" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M18,12m-1.8,0a1.8,1.8 0,1,1 3.6,0a1.8,1.8 0,1,1 -3.6,0" />
+
+    <!-- Tangential translate arrows (along the rail). -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M3.5,12 L6,9.8 6,14.2z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M20.5,12 L18,9.8 18,14.2z" />
+
+    <!-- Perp scale ticks (outward / inward). -->
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M12,12 L12,6 M10.5,7.2 L12,5.5 L13.5,7.2" />
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M12,12 L12,18 M10.5,16.8 L12,18.5 L13.5,16.8" />
+</vector>

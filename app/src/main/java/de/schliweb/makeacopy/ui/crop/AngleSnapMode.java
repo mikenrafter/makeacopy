@@ -11,7 +11,8 @@ package de.schliweb.makeacopy.ui.crop;
 
 /**
  * Controls the angle-snapping behaviour of the crop trapezoid. Declaration order matches the
- * toggle cycle in the toolbar: {@code FREE → RIGHT_ANGLE → PARALLELOGRAM → FREE}.
+ * toggle cycle in the toolbar:
+ * {@code FREE → RIGHT_ANGLE → PARALLELOGRAM → PARALLEL_RAIL → THROUGHLINE_RAIL → FREE}.
  */
 public enum AngleSnapMode {
   /** No angle constraint: corners and edges move freely. */
@@ -26,7 +27,18 @@ public enum AngleSnapMode {
    * opposing edge ({@code opposite(i) = (i + n/2) % n}; for the outer quad, 0↔2 and 1↔3). Opposing
    * edges are not translated in lockstep.
    */
-  PARALLELOGRAM;
+  PARALLELOGRAM,
+  /**
+   * Parallel-rail snap: when dragging a corner, constrains it to slide along one of the two rails
+   * defined by the adjacent edge directions at drag-start (incoming or outgoing). Snaps to the
+   * closer rail when within the engagement threshold.
+   */
+  PARALLEL_RAIL,
+  /**
+   * Throughline-rail snap: when dragging a corner, constrains it to slide along the line passing
+   * through the drag-start position and the opposite vertex, i.e. the diagonal throughline.
+   */
+  THROUGHLINE_RAIL;
 
   /** Returns the next mode in the toolbar toggle cycle. */
   public AngleSnapMode next() {

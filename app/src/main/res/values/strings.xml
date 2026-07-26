@@ -520,7 +520,7 @@
     <string name="edit_crop_original_unavailable" tools:ignore="MissingTranslation">Original image no longer available — cannot re-edit crop.</string>
     <!-- FR #72 companion: Snap-to-Right-Angle -->
     <string name="crop_snap_engaged" tools:ignore="MissingTranslation">Edge snapped to right angle</string>
-    <string name="crop_snap_toggle_cd" tools:ignore="MissingTranslation">Toggle right-angle snap</string>
+    <string name="crop_snap_toggle_cd" tools:ignore="MissingTranslation">Cycle angle snap mode</string>
     <string name="crop_snap_toggle_on" tools:ignore="MissingTranslation">Right-angle snap on</string>
     <string name="crop_snap_toggle_off" tools:ignore="MissingTranslation">Right-angle snap off</string>
     <!-- Crop controls toolbar: content descriptions for the 5 new buttons -->
@@ -565,6 +565,8 @@
     <string name="toast_snap_free" tools:ignore="MissingTranslation">Snap: Free</string>
     <string name="toast_snap_right_angle" tools:ignore="MissingTranslation">Snap: Right angle</string>
     <string name="toast_snap_parallelogram" tools:ignore="MissingTranslation">Snap: Parallelogram</string>
+    <string name="toast_snap_parallel_rail" tools:ignore="MissingTranslation">Snap: Parallel rail</string>
+    <string name="toast_snap_throughline_rail" tools:ignore="MissingTranslation">Snap: Throughline rail</string>
     <string name="toast_edge_lock_none" tools:ignore="MissingTranslation">Edge lock: None</string>
     <string name="toast_edge_lock_horizontal" tools:ignore="MissingTranslation">Edge lock: Horizontal</string>
     <string name="toast_edge_lock_vertical" tools:ignore="MissingTranslation">Edge lock: Vertical</string>

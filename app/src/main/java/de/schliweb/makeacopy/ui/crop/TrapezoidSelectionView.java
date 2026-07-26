@@ -481,14 +481,23 @@ public class TrapezoidSelectionView extends View {
     this.edgeGlideEngageDelayMs = ms;
   }
 
-  // ===== Snap-to-Right-Angle state (FR #72 companion; see docs §5) =====
+  // ===== Angle-snap state (FR #72 companion; see docs §5) =====
   // Two snap-state bits per corner: edgeSnapActive[i] reflects the edge (i, i+1).
-  // The snapped state is only modified during single-corner drag handling; visual cue and
-  // haptic feedback react to transitions inactive→active.
+  // The snapped state is only modified during single-corner drag handling; dashed snap-rail
+  // overlays and haptic feedback react to engagement.
   private final boolean[] edgeSnapActive = new boolean[4];
-  // Index of the most recently snap-engaged edge (i, i+1); -1 when nothing is snapped.
-  // Used by onDraw to render the subtle visual cue without re-evaluating snap state there.
-  private int snapHighlightEdgeIndex = -1;
+  // Active snap-axis rails drawn as white dashed overlays for the whole corner-drag gesture
+  // (pointer-down until up/cancel), regardless of whether the vertex currently intersects a rail.
+  // Each rail is an infinite line through (ox, oy) with direction (dx, dy).
+  // Right-angle mode needs up to 4 (H+V through each adjacent fixed corner).
+  private static final int MAX_SNAP_RAILS = 4;
+  private int snapRailCount = 0;
+  private final float[] snapRailOx = new float[MAX_SNAP_RAILS];
+  private final float[] snapRailOy = new float[MAX_SNAP_RAILS];
+  private final float[] snapRailDx = new float[MAX_SNAP_RAILS];
+  private final float[] snapRailDy = new float[MAX_SNAP_RAILS];
+  /** True while a rail snap is engaged; used to fire haptic only on inactive→active. */
+  private boolean snapRailEngaged = false;
 
   // ===== User-adjustment/auto-init suppression state =====
   private boolean isUserAdjusting =
@@ -518,6 +527,9 @@ public class TrapezoidSelectionView extends View {
   private float lockedEdgeLength = -1f;
   /** Snapshot of the locked-edge neighbor's position at ACTION_DOWN (may be an inserted vertex). */
   private float lockedNeighborX, lockedNeighborY;
+
+  /** Drag-start position of the active corner (ACTION_DOWN snapshot for rail-snap anchor). */
+  private float cornerDragStartX, cornerDragStartY;
 
   /**
    * Inserted vertices on the top outer edge, relative coords, sorted left-to-right. Max 2 entries;
@@ -575,6 +587,8 @@ public class TrapezoidSelectionView extends View {
   @Nullable private Paint innerGridPaint;
   @Nullable private Paint columnSplitPaint;
   @Nullable private Paint edgeGuideLinePaint;
+  /** White dashed overlay for engaged angle-snap axes (distinct from gray inner-grid dashes). */
+  @Nullable private Paint snapRailPaint;
 
   // === Undo / Redo history ===
   private static final int HISTORY_MAX = 20;
@@ -1010,6 +1024,139 @@ public class TrapezoidSelectionView extends View {
     edgeGuideLinePaint.setColor(Color.argb(80, 255, 255, 255)); // faded white
     edgeGuideLinePaint.setStrokeWidth(2f * density);
     edgeGuideLinePaint.setPathEffect(guideDash);
+
+    // Snap-axis rails: full white dashed lines so engagement is obvious against the image.
+    snapRailPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    snapRailPaint.setStyle(Paint.Style.STROKE);
+    snapRailPaint.setColor(Color.WHITE);
+    snapRailPaint.setStrokeWidth(2f * density);
+    snapRailPaint.setStrokeCap(Paint.Cap.ROUND);
+    snapRailPaint.setPathEffect(guideDash);
+  }
+
+  /** Clears any active snap-rail overlays. */
+  private void clearSnapRails() {
+    snapRailCount = 0;
+  }
+
+  /**
+   * Registers an infinite snap-axis rail through {@code (ox, oy)} with direction {@code (dx, dy)}.
+   * Zero-length directions are ignored. At most {@link #MAX_SNAP_RAILS} rails are kept.
+   */
+  private void addSnapRail(float ox, float oy, float dx, float dy) {
+    if (snapRailCount >= MAX_SNAP_RAILS) return;
+    if (dx * dx + dy * dy < 1e-6f) return;
+    int i = snapRailCount++;
+    snapRailOx[i] = ox;
+    snapRailOy[i] = oy;
+    snapRailDx[i] = dx;
+    snapRailDy[i] = dy;
+  }
+
+  /** Draws white dashed snap-axis rails while a corner drag is in progress. */
+  private void drawSnapRails(Canvas canvas) {
+    if (snapRailPaint == null || snapRailCount <= 0) return;
+    float L = Math.max(getWidth(), getHeight()) * 2f;
+    if (L < 1f) return;
+    for (int i = 0; i < snapRailCount; i++) {
+      float dx = snapRailDx[i];
+      float dy = snapRailDy[i];
+      float len = (float) Math.hypot(dx, dy);
+      if (len < 1e-3f) continue;
+      dx /= len;
+      dy /= len;
+      float ox = snapRailOx[i];
+      float oy = snapRailOy[i];
+      canvas.drawLine(ox - dx * L, oy - dy * L, ox + dx * L, oy + dy * L, snapRailPaint);
+    }
+  }
+
+  /**
+   * Populates every snap-axis rail for the current {@link #angleSnapMode} while corner {@code
+   * movingIndex} is being dragged. Rails stay visible for the whole gesture (pointer-down until
+   * up/cancel), independent of whether the vertex currently intersects a rail.
+   */
+  private void refreshSnapRailsForCornerDrag(int movingIndex) {
+    clearSnapRails();
+    if (movingIndex < 0 || movingIndex >= 4 || corners == null) return;
+    if (angleSnapMode == AngleSnapMode.FREE) return;
+
+    final int prev = (movingIndex + 3) & 3;
+    final int next = (movingIndex + 1) & 3;
+
+    switch (angleSnapMode) {
+      case RIGHT_ANGLE: {
+        // H + V axes through each adjacent fixed corner (the snap targets).
+        float px = corners[prev].x, py = corners[prev].y;
+        float nx = corners[next].x, ny = corners[next].y;
+        addSnapRail(px, py, 1f, 0f);
+        addSnapRail(px, py, 0f, 1f);
+        addSnapRail(nx, ny, 1f, 0f);
+        addSnapRail(nx, ny, 0f, 1f);
+        break;
+      }
+      case PARALLELOGRAM: {
+        int prevEdge = prev;
+        int nextEdge = movingIndex;
+        int oppPrev = de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.oppositeIndex(prevEdge, 4);
+        int oppPrevB = (oppPrev + 1) & 3;
+        addSnapRail(
+            corners[prev].x,
+            corners[prev].y,
+            corners[oppPrevB].x - corners[oppPrev].x,
+            corners[oppPrevB].y - corners[oppPrev].y);
+        int oppNext = de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.oppositeIndex(nextEdge, 4);
+        int oppNextB = (oppNext + 1) & 3;
+        addSnapRail(
+            corners[next].x,
+            corners[next].y,
+            corners[oppNextB].x - corners[oppNext].x,
+            corners[oppNextB].y - corners[oppNext].y);
+        break;
+      }
+      case PARALLEL_RAIL: {
+        addSnapRail(
+            cornerDragStartX,
+            cornerDragStartY,
+            cornerDragStartX - corners[prev].x,
+            cornerDragStartY - corners[prev].y);
+        addSnapRail(
+            cornerDragStartX,
+            cornerDragStartY,
+            corners[next].x - cornerDragStartX,
+            corners[next].y - cornerDragStartY);
+        break;
+      }
+      case THROUGHLINE_RAIL: {
+        int opp = (movingIndex + 2) & 3;
+        addSnapRail(
+            cornerDragStartX,
+            cornerDragStartY,
+            cornerDragStartX - corners[opp].x,
+            cornerDragStartY - corners[opp].y);
+        break;
+      }
+      case FREE:
+      default:
+        break;
+    }
+  }
+
+  /** Haptic + a11y announcement for inactive→active snap engagement. */
+  private void announceSnapEngaged() {
+    try {
+      performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
+    } catch (Throwable ignore) {
+      // Best-effort haptic feedback only.
+    }
+    if (de.schliweb.makeacopy.utils.infra.FeatureFlags.isA11yGuidanceEnabled()) {
+      try {
+        de.schliweb.makeacopy.utils.ui.A11yUtils.announce(
+            this, getContext().getString(R.string.crop_snap_engaged));
+      } catch (Throwable ignore) {
+        // Best-effort accessibility announcement.
+      }
+    }
   }
 
   /**
@@ -1363,8 +1510,10 @@ public class TrapezoidSelectionView extends View {
     }
     if (movingIndex < 0 || movingIndex >= 4) return new float[] {x, y};
 
-    final int prevEdge = (movingIndex + 3) & 3; // edge (prevEdge, movingIndex)
-    final int nextEdge = movingIndex; // edge (movingIndex, movingIndex+1)
+    final int prev = (movingIndex + 3) & 3;
+    final int next = (movingIndex + 1) & 3;
+    final int prevEdge = prev; // edge (prev, movingIndex)
+    final int nextEdge = movingIndex; // edge (movingIndex, next)
     final boolean wasPrev = edgeSnapActive[prevEdge];
     final boolean wasNext = edgeSnapActive[nextEdge];
 
@@ -1380,31 +1529,10 @@ public class TrapezoidSelectionView extends View {
     edgeSnapActive[prevEdge] = r.prevEdgeSnapped;
     edgeSnapActive[nextEdge] = r.nextEdgeSnapped;
 
-    // Visual-cue index: prefer the edge that just engaged (transition off→on); otherwise pick
-    // any active edge; otherwise -1 (no highlight).
     boolean engagedPrev = !wasPrev && r.prevEdgeSnapped;
     boolean engagedNext = !wasNext && r.nextEdgeSnapped;
-    if (engagedPrev) snapHighlightEdgeIndex = prevEdge;
-    else if (engagedNext) snapHighlightEdgeIndex = nextEdge;
-    else if (r.prevEdgeSnapped) snapHighlightEdgeIndex = prevEdge;
-    else if (r.nextEdgeSnapped) snapHighlightEdgeIndex = nextEdge;
-    else snapHighlightEdgeIndex = -1;
-
-    // Haptic + a11y on the inactive→active transition (once per engage event).
     if (engagedPrev || engagedNext) {
-      try {
-        performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
-      } catch (Throwable ignore) {
-        // Best-effort haptic feedback only.
-      }
-      if (de.schliweb.makeacopy.utils.infra.FeatureFlags.isA11yGuidanceEnabled()) {
-        try {
-          de.schliweb.makeacopy.utils.ui.A11yUtils.announce(
-              this, getContext().getString(R.string.crop_snap_engaged));
-        } catch (Throwable ignore) {
-          // Best-effort accessibility announcement.
-        }
-      }
+      announceSnapEngaged();
     }
 
     return new float[] {(float) r.x, (float) r.y};
@@ -1413,8 +1541,7 @@ public class TrapezoidSelectionView extends View {
   /**
    * Soft-snaps a corner drag so an adjacent edge matches the angle of its opposing edge (see
    * {@link de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap}). Active only in {@link
-   * AngleSnapMode#PARALLELOGRAM}. Reuses {@link #edgeSnapActive} / highlight / haptic patterns from
-   * right-angle snap.
+   * AngleSnapMode#PARALLELOGRAM}. Reuses snap-rail / haptic patterns from right-angle snap.
    */
   private float[] applyParallelogramSnap(int movingIndex, float x, float y) {
     if (angleSnapMode != AngleSnapMode.PARALLELOGRAM) {
@@ -1424,7 +1551,9 @@ public class TrapezoidSelectionView extends View {
       return new float[] {x, y};
     }
 
-    final int prevEdge = (movingIndex + 3) & 3;
+    final int prev = (movingIndex + 3) & 3;
+    final int next = (movingIndex + 1) & 3;
+    final int prevEdge = prev;
     final int nextEdge = movingIndex;
     final boolean wasPrev = edgeSnapActive[prevEdge];
     final boolean wasNext = edgeSnapActive[nextEdge];
@@ -1445,29 +1574,64 @@ public class TrapezoidSelectionView extends View {
 
     boolean engagedPrev = !wasPrev && r.prevEdgeSnapped;
     boolean engagedNext = !wasNext && r.nextEdgeSnapped;
-    if (engagedPrev) snapHighlightEdgeIndex = prevEdge;
-    else if (engagedNext) snapHighlightEdgeIndex = nextEdge;
-    else if (r.prevEdgeSnapped) snapHighlightEdgeIndex = prevEdge;
-    else if (r.nextEdgeSnapped) snapHighlightEdgeIndex = nextEdge;
-    else snapHighlightEdgeIndex = -1;
-
     if (engagedPrev || engagedNext) {
-      try {
-        performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
-      } catch (Throwable ignore) {
-        // Best-effort haptic feedback only.
-      }
-      if (de.schliweb.makeacopy.utils.infra.FeatureFlags.isA11yGuidanceEnabled()) {
-        try {
-          de.schliweb.makeacopy.utils.ui.A11yUtils.announce(
-              this, getContext().getString(R.string.crop_snap_engaged));
-        } catch (Throwable ignore) {
-          // Best-effort accessibility announcement.
-        }
-      }
+      announceSnapEngaged();
     }
 
     return new float[] {(float) r.x, (float) r.y};
+  }
+
+  /**
+   * Constrains a corner drag to one of two rails defined by the adjacent edge directions at
+   * drag-start (see {@link de.schliweb.makeacopy.ui.crop.geom.ParallelRailSnap}). Active only in
+   * {@link AngleSnapMode#PARALLEL_RAIL}.
+   */
+  private float[] applyParallelRailSnap(int movingIndex, float x, float y) {
+    if (angleSnapMode != AngleSnapMode.PARALLEL_RAIL) return new float[]{x, y};
+    if (movingIndex < 0 || movingIndex >= 4 || corners == null) return new float[]{x, y};
+    int prev = (movingIndex + 3) & 3;
+    int next = (movingIndex + 1) & 3;
+    de.schliweb.makeacopy.ui.crop.geom.ParallelRailSnap.Result r =
+        de.schliweb.makeacopy.ui.crop.geom.ParallelRailSnap.evaluate(
+            corners[prev].x, corners[prev].y,
+            cornerDragStartX, cornerDragStartY,
+            corners[next].x, corners[next].y,
+            x, y);
+    boolean snapped = r.snappedRailIndex >= 0;
+    if (snapped) {
+      if (!snapRailEngaged) {
+        snapRailEngaged = true;
+        announceSnapEngaged();
+      }
+    } else {
+      snapRailEngaged = false;
+    }
+    return new float[]{r.x, r.y};
+  }
+
+  /**
+   * Constrains a corner drag to the diagonal throughline passing through the drag-start position
+   * and the opposite vertex (see {@link de.schliweb.makeacopy.ui.crop.geom.ThroughlineRailSnap}).
+   * Active only in {@link AngleSnapMode#THROUGHLINE_RAIL}.
+   */
+  private float[] applyThroughlineRailSnap(int movingIndex, float x, float y) {
+    if (angleSnapMode != AngleSnapMode.THROUGHLINE_RAIL) return new float[]{x, y};
+    if (movingIndex < 0 || movingIndex >= 4 || corners == null) return new float[]{x, y};
+    int opp = (movingIndex + 2) & 3;
+    de.schliweb.makeacopy.ui.crop.geom.ThroughlineRailSnap.Result r =
+        de.schliweb.makeacopy.ui.crop.geom.ThroughlineRailSnap.evaluate(
+            cornerDragStartX, cornerDragStartY,
+            corners[opp].x, corners[opp].y,
+            x, y);
+    if (r.snapped) {
+      if (!snapRailEngaged) {
+        snapRailEngaged = true;
+        announceSnapEngaged();
+      }
+    } else {
+      snapRailEngaged = false;
+    }
+    return new float[]{r.x, r.y};
   }
 
   /**
@@ -1555,7 +1719,13 @@ public class TrapezoidSelectionView extends View {
         insertedList.get(i)[1] = projectedRel.get(i)[1];
       }
     }
-    snapHighlightEdgeIndex = edgeIndex;
+    // Keep the opposing-parallel rail visible for the whole edge-drag gesture.
+    clearSnapRails();
+    addSnapRail(
+        (xs[a] + xs[b]) * 0.5f,
+        (ys[a] + ys[b]) * 0.5f,
+        xs[b] - xs[a],
+        ys[b] - ys[a]);
   }
 
   /**
@@ -1610,10 +1780,11 @@ public class TrapezoidSelectionView extends View {
         cwIdx, topInserted.size(), rightInserted.size(), bottomInserted.size(), leftInserted.size());
   }
 
-  /** Resets all snap state. Called on pointer-up / cancel to avoid stale highlights. */
+  /** Resets all snap state. Called on pointer-up / cancel to avoid stale rail overlays. */
   private void resetRightAngleSnapState() {
     for (int i = 0; i < 4; i++) edgeSnapActive[i] = false;
-    snapHighlightEdgeIndex = -1;
+    clearSnapRails();
+    snapRailEngaged = false;
   }
 
   /**
@@ -2999,23 +3170,8 @@ public class TrapezoidSelectionView extends View {
       canvas.drawLine(ax, ay, bx, by, activeEdgePaint);
     }
 
-    // Subtle visual cue for an engaged Snap-to-Right-Angle edge (FR #72 companion §5.4).
-    // Render a lighter, slightly thicker accent line on top of the snapped edge.
-    if (snapHighlightEdgeIndex >= 0 && snapHighlightEdgeIndex < 4) {
-      int a = snapHighlightEdgeIndex;
-      int b = (a + 1) & 3;
-      float ax = corners[a].x;
-      float ay = corners[a].y;
-      float bx = corners[b].x;
-      float by = corners[b].y;
-      int prevColor = activeEdgePaint.getColor();
-      float prevW = activeEdgePaint.getStrokeWidth();
-      activeEdgePaint.setColor(Color.WHITE);
-      activeEdgePaint.setStrokeWidth(trapezoidPaint.getStrokeWidth() + 2f);
-      canvas.drawLine(ax, ay, bx, by, activeEdgePaint);
-      activeEdgePaint.setColor(prevColor);
-      activeEdgePaint.setStrokeWidth(prevW);
-    }
+    // White dashed snap-axis rails while an angle snap is engaged (all snap modes).
+    drawSnapRails(canvas);
 
     // In COLUMNAR_SPLIT mode: skip outer corner handles and standard edge midpoint handles.
     // In SCALE_EDGES mode: draw midpoint handles on all edges (outer + inner).
@@ -3588,6 +3744,11 @@ public class TrapezoidSelectionView extends View {
         // Check if a corner was touched
         activeCornerIndex = findCornerIndex(x, y);
         if (activeCornerIndex != -1) {
+          // Save drag-start position for rail-snap anchor.
+          cornerDragStartX = corners[activeCornerIndex].x;
+          cornerDragStartY = corners[activeCornerIndex].y;
+          // Show all snap-mode rails for the duration of this corner drag.
+          refreshSnapRailsForCornerDrag(activeCornerIndex);
           // Edge-length lock: capture the length of the adjacent sub-segment at touch-down.
           // Considers the nearest inserted vertex so split edges are also constrained.
           lockedEdgeLength = -1f;
@@ -3697,6 +3858,17 @@ public class TrapezoidSelectionView extends View {
             edgeDragDownY = y;
             edgeRailX = -edgeAnchorNy;
             edgeRailY =  edgeAnchorNx;
+            // Parallelogram mode: show the opposing-parallel snap rail for the whole edge drag.
+            if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
+              clearSnapRails();
+              int opp = de.schliweb.makeacopy.ui.crop.geom.ParallelEdgeSnap.oppositeIndex(edgeIdx, 4);
+              int oppB = (opp + 1) & 3;
+              addSnapRail(
+                  edgeAnchorMidX,
+                  edgeAnchorMidY,
+                  corners[oppB].x - corners[opp].x,
+                  corners[oppB].y - corners[opp].y);
+            }
             updateSystemGestureExclusion();
             notifyDragStateChanged(true);
             // A11y: announce edge-drag start so TalkBack users get audible feedback.
@@ -3880,15 +4052,21 @@ public class TrapezoidSelectionView extends View {
             }
           }
 
-          // Angle snap: right-angle (axis) or parallelogram (match opposing edge angle).
+          // Angle snap: right-angle (axis), parallelogram, parallel-rail, or throughline-rail.
           float[] snapped;
           if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
             snapped = applyParallelogramSnap(activeCornerIndex, tx, ty);
+          } else if (angleSnapMode == AngleSnapMode.PARALLEL_RAIL) {
+            snapped = applyParallelRailSnap(activeCornerIndex, tx, ty);
+          } else if (angleSnapMode == AngleSnapMode.THROUGHLINE_RAIL) {
+            snapped = applyThroughlineRailSnap(activeCornerIndex, tx, ty);
           } else {
             snapped = applyRightAngleSnap(activeCornerIndex, tx, ty);
           }
           tx = snapped[0];
           ty = snapped[1];
+          // Keep all mode rails visible for the whole drag, even when not intersecting.
+          refreshSnapRailsForCornerDrag(activeCornerIndex);
 
           // Edge-length lock: constrain dragged corner to an arc of radius lockedEdgeLength
           // around the neighbor endpoint (may be an inserted vertex, not just a corner).
@@ -4078,7 +4256,13 @@ public class TrapezoidSelectionView extends View {
                   float sdx, sdy;
                   if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
                     sdx = corners[3].x - corners[0].x; sdy = corners[3].y - corners[0].y;
-                  } else { // RIGHT_ANGLE: perpendicular to top edge
+                  } else if (angleSnapMode == AngleSnapMode.THROUGHLINE_RAIL) {
+                    // Mean of left-neighbor and right-neighbor inner-edge directions.
+                    float[] lr = innerEdgeMeanDir(i, topInserted, bottomInserted,
+                        corners[0].x, corners[0].y, corners[3].x, corners[3].y,
+                        corners[1].x, corners[1].y, corners[2].x, corners[2].y, ivw, ivh);
+                    sdx = lr[0]; sdy = lr[1];
+                  } else { // RIGHT_ANGLE / PARALLEL_RAIL: perpendicular to top edge
                     float ex = corners[1].x - corners[0].x, ey = corners[1].y - corners[0].y;
                     sdx = -ey; sdy = ex;
                   }
@@ -4096,6 +4280,11 @@ public class TrapezoidSelectionView extends View {
                   float sdx, sdy;
                   if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
                     sdx = corners[3].x - corners[0].x; sdy = corners[3].y - corners[0].y;
+                  } else if (angleSnapMode == AngleSnapMode.THROUGHLINE_RAIL) {
+                    float[] lr = innerEdgeMeanDir(i, topInserted, bottomInserted,
+                        corners[0].x, corners[0].y, corners[3].x, corners[3].y,
+                        corners[1].x, corners[1].y, corners[2].x, corners[2].y, ivw, ivh);
+                    sdx = lr[0]; sdy = lr[1];
                   } else {
                     float ex = corners[1].x - corners[0].x, ey = corners[1].y - corners[0].y;
                     sdx = -ey; sdy = ex;
@@ -4114,7 +4303,13 @@ public class TrapezoidSelectionView extends View {
                   float sdx, sdy;
                   if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
                     sdx = corners[1].x - corners[0].x; sdy = corners[1].y - corners[0].y;
-                  } else { // RIGHT_ANGLE: perpendicular to right edge
+                  } else if (angleSnapMode == AngleSnapMode.THROUGHLINE_RAIL) {
+                    // Mean of top-neighbor and bottom-neighbor inner-edge directions.
+                    float[] tb = innerEdgeMeanDir(j, rightInserted, leftInserted,
+                        corners[0].x, corners[0].y, corners[1].x, corners[1].y,
+                        corners[3].x, corners[3].y, corners[2].x, corners[2].y, ivw, ivh);
+                    sdx = tb[0]; sdy = tb[1];
+                  } else { // RIGHT_ANGLE / PARALLEL_RAIL: perpendicular to right edge
                     float ex = corners[2].x - corners[1].x, ey = corners[2].y - corners[1].y;
                     sdx = -ey; sdy = ex;
                   }
@@ -4132,6 +4327,11 @@ public class TrapezoidSelectionView extends View {
                   float sdx, sdy;
                   if (angleSnapMode == AngleSnapMode.PARALLELOGRAM) {
                     sdx = corners[1].x - corners[0].x; sdy = corners[1].y - corners[0].y;
+                  } else if (angleSnapMode == AngleSnapMode.THROUGHLINE_RAIL) {
+                    float[] tb = innerEdgeMeanDir(j, rightInserted, leftInserted,
+                        corners[0].x, corners[0].y, corners[1].x, corners[1].y,
+                        corners[3].x, corners[3].y, corners[2].x, corners[2].y, ivw, ivh);
+                    sdx = tb[0]; sdy = tb[1];
                   } else {
                     float ex = corners[2].x - corners[1].x, ey = corners[2].y - corners[1].y;
                     sdx = -ey; sdy = ex;
@@ -6162,6 +6362,68 @@ public class TrapezoidSelectionView extends View {
   // Adjusts the paired vertex of an inner edge so the edge aligns with refDir.
   // The orientation of refDir is auto-corrected so paired stays on the "correct" side of dragged.
   // Inner edge length is preserved from the current positions.
+  /**
+   * Computes the mean direction for a top/bottom (or right/left) inner-edge pair at index {@code i}
+   * in throughline-rail mode. The "neighbors" are:
+   *
+   * <ul>
+   *   <li>Left/top neighbor: the inner edge at {@code i-1}, or the outer edge from
+   *       {@code (aCornerX, aCornerY)} to {@code (bCornerX, bCornerY)} when {@code i == 0}.
+   *   <li>Right/bottom neighbor: the inner edge at {@code i+1}, or the outer edge from
+   *       {@code (cCornerX, cCornerY)} to {@code (dCornerX, dCornerY)} when
+   *       {@code i == list.size()-1}.
+   * </ul>
+   *
+   * @param i         index of the inner-edge pair among {@code topList}
+   * @param topList   the "A" side inserted list (e.g. topInserted or rightInserted)
+   * @param botList   the "B" side inserted list (e.g. bottomInserted or leftInserted)
+   * @param aTopX,aTopY  corner at the "A" end of the left/top outer edge
+   * @param aBotX,aBotY  corner at the "B" end of the left/top outer edge
+   * @param cTopX,cTopY  corner at the "A" end of the right/bottom outer edge
+   * @param cBotX,cBotY  corner at the "B" end of the right/bottom outer edge
+   * @return {sdx, sdy} mean direction (not normalized, but non-zero unless both neighbors degenerate)
+   */
+  private float[] innerEdgeMeanDir(
+      int i,
+      java.util.List<float[]> topList, java.util.List<float[]> botList,
+      float aTopX, float aTopY, float aBotX, float aBotY,
+      float cTopX, float cTopY, float cBotX, float cBotY,
+      int vw, int vh) {
+    // Left/top neighbor direction
+    float l0x, l0y, l1x, l1y;
+    if (i == 0) {
+      l0x = aTopX; l0y = aTopY; l1x = aBotX; l1y = aBotY;
+    } else {
+      float[] lt = topList.get(i - 1), lb = botList.get(i - 1);
+      l0x = lt[0] * vw; l0y = lt[1] * vh;
+      l1x = lb[0] * vw; l1y = lb[1] * vh;
+    }
+    float ldx = l1x - l0x, ldy = l1y - l0y;
+
+    // Right/bottom neighbor direction
+    float r0x, r0y, r1x, r1y;
+    if (i >= topList.size() - 1) {
+      r0x = cTopX; r0y = cTopY; r1x = cBotX; r1y = cBotY;
+    } else {
+      float[] rt = topList.get(i + 1), rb = botList.get(i + 1);
+      r0x = rt[0] * vw; r0y = rt[1] * vh;
+      r1x = rb[0] * vw; r1y = rb[1] * vh;
+    }
+    float rdx = r1x - r0x, rdy = r1y - r0y;
+
+    // Normalize each direction, then sum for mean
+    double lLen = Math.hypot(ldx, ldy);
+    double rLen = Math.hypot(rdx, rdy);
+    if (lLen < 1e-6 && rLen < 1e-6) {
+      // Both degenerate: fall back to left-outer-edge direction
+      return new float[]{aBotX - aTopX, aBotY - aTopY};
+    }
+    float ux = 0f, uy = 0f;
+    if (lLen >= 1e-6) { ux += (float)(ldx / lLen); uy += (float)(ldy / lLen); }
+    if (rLen >= 1e-6) { ux += (float)(rdx / rLen); uy += (float)(rdy / rLen); }
+    return new float[]{ux, uy};
+  }
+
   private void adjustPairedInnerVertex(float[] dragged, float[] paired,
                                         float refDirX, float refDirY, int vw, int vh) {
     float dax = dragged[0] * vw, day = dragged[1] * vh;

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Throughline-rail snap toggle icon.
+  Crop quad with a dashed diagonal throughline between opposite corners and a
+  handle on the active corner — suggesting slide along the diagonal. Tintable black.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Outer quad (slightly skewed; stroke-only to stay distinct from parallelogram). -->
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.8"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M5,5 L19,6 L19,19 L5,18 Z" />
+
+    <!-- Dashed throughline (active corner → opposite corner). -->
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M7.4,7.2 L9.2,8.8 M10.6,10 L12.4,11.6 M13.8,12.8 L15.6,14.4 M17,15.6 L18,16.5" />
+
+    <!-- Arrow along the throughline suggesting constrained travel. -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M16.4,17.6 L19,17 17.6,14.8z" />
+
+    <!-- Drag handle at the active corner. -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M5,5m-2.2,0a2.2,2.2 0,1,1 4.4,0a2.2,2.2 0,1,1 -4.4,0" />
+</vector>

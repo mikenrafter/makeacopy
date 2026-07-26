@@ -1327,11 +1327,12 @@ public class CropFragment extends Fragment {
   }
 
   /**
-   * Wires up the Snap-to-Right-Angle toggle button as a 3-way cycle through {@link AngleSnapMode}
-   * values (FREE → RIGHT_ANGLE → PARALLELOGRAM). The persisted mode is loaded from {@link
-   * CropPrefsHelper} on entry and restored to both the in-memory {@link FeatureFlags} cache and the
-   * {@link TrapezoidSelectionView}. Each click advances to the next mode via {@link
-   * AngleSnapMode#next()}, persists the new value, and updates the visual state.
+   * Wires up the angle-snap toggle button as a cycle through all {@link AngleSnapMode} values
+   * ({@code FREE → RIGHT_ANGLE → PARALLELOGRAM → PARALLEL_RAIL → THROUGHLINE_RAIL → FREE}). The
+   * persisted mode is loaded from {@link CropPrefsHelper} on entry and restored to both the
+   * in-memory {@link FeatureFlags} cache and the {@link TrapezoidSelectionView}. Each click
+   * advances via {@link AngleSnapMode#next()}, persists the new value, and updates the visual
+   * state.
    */
   private void setupSnapToggleButton() {
     if (binding == null) return;
@@ -1360,9 +1361,22 @@ public class CropFragment extends Fragment {
     if (binding == null) return;
     int iconRes;
     switch (mode) {
-      case RIGHT_ANGLE:   iconRes = R.drawable.ic_right_angle;       break;
-      case PARALLELOGRAM: iconRes = R.drawable.ic_snap_parallelogram; break;
-      default:            iconRes = R.drawable.ic_snap_free;          break;
+      case RIGHT_ANGLE:
+        iconRes = R.drawable.ic_right_angle;
+        break;
+      case PARALLELOGRAM:
+        iconRes = R.drawable.ic_snap_parallelogram;
+        break;
+      case PARALLEL_RAIL:
+        iconRes = R.drawable.ic_snap_parallel_rail;
+        break;
+      case THROUGHLINE_RAIL:
+        iconRes = R.drawable.ic_snap_throughline_rail;
+        break;
+      case FREE:
+      default:
+        iconRes = R.drawable.ic_snap_free;
+        break;
     }
     binding.cropSnapToggleButton.setImageResource(iconRes);
     boolean active = mode != AngleSnapMode.FREE;
@@ -1676,9 +1690,17 @@ public class CropFragment extends Fragment {
 
   private String snapModeToast(AngleSnapMode mode) {
     switch (mode) {
-      case RIGHT_ANGLE:    return getString(R.string.toast_snap_right_angle);
-      case PARALLELOGRAM:  return getString(R.string.toast_snap_parallelogram);
-      default:             return getString(R.string.toast_snap_free);
+      case RIGHT_ANGLE:
+        return getString(R.string.toast_snap_right_angle);
+      case PARALLELOGRAM:
+        return getString(R.string.toast_snap_parallelogram);
+      case PARALLEL_RAIL:
+        return getString(R.string.toast_snap_parallel_rail);
+      case THROUGHLINE_RAIL:
+        return getString(R.string.toast_snap_throughline_rail);
+      case FREE:
+      default:
+        return getString(R.string.toast_snap_free);
     }
   }
 

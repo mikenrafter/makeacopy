@@ -2181,7 +2181,10 @@ public class CropFragment extends Fragment {
     int attrId = active ? androidx.appcompat.R.attr.colorPrimary : androidx.appcompat.R.attr.colorControlNormal;
     int color;
     if (btn.getContext().getTheme().resolveAttribute(attrId, tv, true)) {
-      color = tv.data;
+      color =
+          tv.resourceId != 0
+              ? androidx.core.content.ContextCompat.getColor(btn.getContext(), tv.resourceId)
+              : tv.data;
     } else {
       color = active ? android.graphics.Color.BLUE : android.graphics.Color.GRAY;
     }

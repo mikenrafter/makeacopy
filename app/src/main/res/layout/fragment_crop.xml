@@ -199,6 +199,19 @@
                     android:orientation="horizontal"
                     android:gravity="center_vertical">
 
+                <TextView
+                        android:id="@+id/crop_mode_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="4dp"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:maxLines="1"
+                        android:text="@string/crop_mode_standard"
+                        android:textColor="?attr/colorPrimary"/>
+
                 <!-- Multi-shape presets: numbered slots + add (batch left/right reuse) -->
                 <LinearLayout
                         android:id="@+id/crop_shapes_row"
@@ -339,125 +352,6 @@
 
     </LinearLayout>
 
-    <!-- Aspect-Ratio-Button: koexistiert in derselben Zeile wie die Rotations-Icons,
-         rechtsbündig. Öffnet beim Klick einen Dialog mit den Aspect-Optionen. -->
-    <ImageButton
-            android:id="@+id/crop_aspect_button"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/crop_aspect_label"
-            android:padding="8dp"
-            android:src="@drawable/ic_aspect_ratio"
-            app:tint="?attr/colorControlNormal"
-            app:tooltipText="@string/crop_aspect_label"
-            app:layout_constraintTop_toTopOf="@id/rotation_button_bar"
-            app:layout_constraintBottom_toBottomOf="@id/rotation_button_bar"
-            app:layout_constraintEnd_toEndOf="parent"
-            android:layout_marginEnd="8dp"/>
-
-    <!-- Crop controls toolbar: scrollable row of 6 mode/assist buttons.
-         Replaces the old standalone snap toggle; sits in the same constraint slot
-         (aligned with rotation_button_bar top/bottom, left of crop_aspect_button). -->
-    <HorizontalScrollView
-            android:id="@+id/crop_controls_scroll"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:scrollbars="none"
-            app:layout_constraintTop_toTopOf="@id/rotation_button_bar"
-            app:layout_constraintBottom_toBottomOf="@id/rotation_button_bar"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/crop_aspect_button"
-            android:layout_marginEnd="4dp">
-
-        <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal">
-
-            <TextView
-                    android:id="@+id/crop_mode_label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:gravity="center_vertical"
-                    android:paddingStart="8dp"
-                    android:paddingEnd="4dp"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:maxLines="1"
-                    android:text="@string/crop_mode_standard"
-                    android:textColor="?attr/colorPrimary"/>
-
-             <!-- Angle-snap cycle (FREE → RIGHT_ANGLE → PARALLELOGRAM) -->
-            <ImageButton
-                    android:id="@+id/crop_snap_toggle_button"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/crop_snap_toggle_cd"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_right_angle"
-                    app:tint="?attr/colorControlNormal"
-                    app:tooltipText="@string/crop_snap_toggle_cd"/>
-
-            <ImageButton
-                    android:id="@+id/crop_edge_lock_button"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/crop_edge_lock_cd"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_tune"
-                    app:tint="?attr/colorControlNormal"
-                    app:tooltipText="@string/crop_edge_lock_cd"/>
-
-            <ImageButton
-                    android:id="@+id/crop_add_vertex_button"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/crop_add_vertex_cd"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_add"
-                    app:tint="?attr/colorControlNormal"
-                    app:tooltipText="@string/crop_add_vertex_cd"/>
-
-            <ImageButton
-                    android:id="@+id/crop_remove_vertex_button"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/crop_remove_vertex_cd"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_close"
-                    app:tint="?attr/colorControlNormal"
-                    app:tooltipText="@string/crop_remove_vertex_cd"/>
-
-            <ImageButton
-                    android:id="@+id/crop_scale_edges_button"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/crop_scale_edges_cd"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_zoom_24"
-                    app:tint="?attr/colorControlNormal"
-                    app:tooltipText="@string/crop_scale_edges_cd"/>
-
-            <ImageButton
-                    android:id="@+id/crop_columnar_split_button"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/crop_columnar_split_cd"
-                    android:padding="8dp"
-                    android:src="@drawable/ic_document"
-                    app:tint="?attr/colorControlNormal"
-                    app:tooltipText="@string/crop_columnar_split_cd"/>
-
-        </LinearLayout>
-    </HorizontalScrollView>
-
     <!-- Curved-edges Toggle (Issue #91): schaltet den Kurvenmodus (Bezier-Kanten oben/unten)
          der Trapez-Auswahl um. Activated state via android:selected + Tint (wie Snap-Toggle).
          Bewusst am linken Rand der Leiste platziert (spiegelbildlich zum Aspect-Ratio-Icon
@@ -473,8 +367,8 @@
             android:src="@drawable/ic_menu_book"
             app:tint="?attr/colorControlNormal"
             app:tooltipText="@string/crop_curved_mode"
-            app:layout_constraintTop_toTopOf="@id/rotation_button_bar"
-            app:layout_constraintBottom_toBottomOf="@id/rotation_button_bar"
+            app:layout_constraintTop_toTopOf="@id/toolbar_strip"
+            app:layout_constraintBottom_toBottomOf="@id/toolbar_strip"
             app:layout_constraintStart_toStartOf="parent"
             android:layout_marginStart="8dp"/>
 
@@ -495,7 +389,7 @@
             android:layout_marginStart="24dp"
             android:layout_marginEnd="24dp"
             android:layout_marginBottom="4dp"
-            app:layout_constraintBottom_toTopOf="@id/rotation_button_bar"
+            app:layout_constraintBottom_toTopOf="@id/toolbar_strip"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintEnd_toEndOf="parent"/>
 </androidx.constraintlayout.widget.ConstraintLayout>

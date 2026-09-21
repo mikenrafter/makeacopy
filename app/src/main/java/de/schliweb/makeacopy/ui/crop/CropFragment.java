@@ -902,10 +902,11 @@ public class CropFragment extends Fragment {
     }
 
     // 2) If we are using a higher-resolution source than displayed, scale corners accordingly
+    float sx = 1f, sy = 1f;
     org.opencv.core.Point[] cornersForSource;
     if (fullResSource != displayedBitmap) {
-      float sx = fullResSource.getWidth() / (float) displayedBitmap.getWidth();
-      float sy = fullResSource.getHeight() / (float) displayedBitmap.getHeight();
+      sx = fullResSource.getWidth() / (float) displayedBitmap.getWidth();
+      sy = fullResSource.getHeight() / (float) displayedBitmap.getHeight();
       cornersForSource = new org.opencv.core.Point[4];
       for (int i = 0; i < 4; i++) {
         cornersForSource[i] =
@@ -939,11 +940,9 @@ public class CropFragment extends Fragment {
             && midsDisplay.length == 2
             && midsDisplay[0] != null
             && midsDisplay[1] != null) {
-          double sx = 1.0;
-          double sy = 1.0;
           if (fullResSource != displayedBitmap) {
-            sx = fullResSource.getWidth() / (double) displayedBitmap.getWidth();
-            sy = fullResSource.getHeight() / (double) displayedBitmap.getHeight();
+            sx = fullResSource.getWidth() / (float) displayedBitmap.getWidth();
+            sy = fullResSource.getHeight() / (float) displayedBitmap.getHeight();
           }
           org.opencv.core.Point topMid =
               new org.opencv.core.Point(midsDisplay[0].x * sx, midsDisplay[0].y * sy);
@@ -1167,7 +1166,7 @@ public class CropFragment extends Fragment {
     binding.imageToCrop.setVisibility(View.VISIBLE);
     binding.trapezoidSelection.setVisibility(View.VISIBLE);
     binding.cropButtonContainer.setVisibility(View.VISIBLE);
-    binding.rotationButtonBar.setVisibility(View.VISIBLE);
+    binding.toolbarStrip.setVisibility(View.VISIBLE);
     binding.cropAspectButton.setVisibility(View.VISIBLE);
 
     // Ensure the trapezoid overlay always renders above the bottom button container while remaining
@@ -1190,6 +1189,17 @@ public class CropFragment extends Fragment {
     binding.textCrop.setText(
         R.string.adjust_the_trapezoid_corners_to_select_the_area_to_crop_then_tap_the_crop_button);
     updateModeLabel(CropInteractionMode.STANDARD);
+  }
+
+  private void updateModeLabel(CropInteractionMode mode) {
+    if (binding == null) return;
+    int label = R.string.crop_mode_standard;
+    if (mode == CropInteractionMode.ADD_VERTEX) label = R.string.crop_mode_add_vertex;
+    else if (mode == CropInteractionMode.REMOVE_VERTEX) label = R.string.crop_mode_remove_vertex;
+    else if (mode == CropInteractionMode.COLUMNAR_SPLIT) {
+      label = R.string.crop_mode_columnar_split;
+    }
+    binding.cropModeLabel.setText(label);
   }
 
   private void showBatchPreviewMode() {
@@ -2562,7 +2572,7 @@ public class CropFragment extends Fragment {
   private void updateTrapezoidHintInset() {
     if (binding == null) return;
     int inset = 0;
-    View bar = binding.rotationButtonBar;
+    View bar = binding.toolbarStrip;
     if (bar.getVisibility() == View.VISIBLE) {
       int h = bar.getHeight();
       int margins = 0;

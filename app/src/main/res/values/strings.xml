@@ -548,10 +548,6 @@
     <string name="btn_edit_crop">Adjust crop</string>
     <string name="edit_crop_original_unavailable">Original image no longer available — cannot re-edit crop.</string>
     <!-- FR #72 companion: Snap-to-Right-Angle -->
-    <string name="crop_snap_engaged">Edge snapped to right angle</string>
-    <string name="crop_snap_toggle_cd">Toggle right-angle snap</string>
-    <string name="crop_snap_toggle_on">Right-angle snap on</string>
-    <string name="crop_snap_toggle_off">Right-angle snap off</string>
     <!-- Issue #91: Manual dewarping of curved book pages (curved crop edges) -->
     <string name="crop_curved_mode">Curved edges</string>
     <string name="crop_curved_mode_cd">Toggle curved edges for book pages</string>

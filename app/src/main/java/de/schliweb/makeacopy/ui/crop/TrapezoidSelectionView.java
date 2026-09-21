@@ -81,8 +81,8 @@ public class TrapezoidSelectionView extends View {
   private Paint cornerPaint; // Paint for the corner handles
   private Paint activePaint; // Paint for the active corner handle
   private Paint backgroundPaint; // Paint for the semi-transparent background
-  private Paint hintPaint; // Paint for the hint text
-  private Paint hintBackgroundPaint; // Paint for the hint text background
+  private Paint hintPaint; // Paint for the drag-hint text
+  private Paint hintBackgroundPaint; // Paint for the drag-hint text background
   private Paint edgeHandlePaint; // Paint for the edge midpoint handles
   private Paint activeEdgePaint; // Paint for highlighting the actively dragged edge
   private final Path drawPath = new Path(); // Preallocated path for onDraw
@@ -122,6 +122,52 @@ public class TrapezoidSelectionView extends View {
   private final float[] edgeAnchorXs = new float[4];
 
   private final float[] edgeAnchorYs = new float[4];
+
+  // === Curved mode (Issue #91: manual dewarping of curved book pages) ===
+  /** Visual radius of the two curve midpoint handles (top/bottom edge, curved mode only). */
+  private static final int CURVE_HANDLE_RADIUS = 24;
+
+  /** Maximum perpendicular offset of a curve handle, as a fraction of the edge chord length. */
+  private static final float CURVE_MAX_OFFSET_FRAC = 0.75f;
+
+  /**
+   * Maximum tangential (along-the-chord) offset of a curve handle, as a fraction of the edge chord
+   * length. Deliberately much smaller than {@link #CURVE_MAX_OFFSET_FRAC}: sideways movement lets
+   * the user match an asymmetric page curl (peak not centered on the edge), but is meant as a
+   * fine-tune on top of the perpendicular curvature, not an equally-weighted second axis.
+   */
+  private static final float CURVE_MAX_TANGENT_FRAC = 0.2f;
+
+  /**
+   * Whether curved mode is active. When {@code true}, the top and bottom edges of the selection are
+   * rendered as quadratic Bezier curves whose on-curve midpoint (t=0.5) is user-draggable.
+   */
+  private boolean curvedMode = false;
+
+  /**
+   * Curvature state of the top (index 0) and bottom (index 1) edge, stored as the SIGNED
+   * perpendicular offset of the on-curve midpoint from the straight chord midpoint, normalized by
+   * the chord length. Storing a chord-relative fraction (instead of an absolute position) was the
+   * least complex choice that keeps the handle sensible under all existing corner mechanics: the
+   * handle position is fully derived from the corners on every draw, so corner drags, edge drags,
+   * rotation, pan/zoom and view resizes (relativeCorners) all keep working without extra state
+   * synchronization. {@code 0} means a straight edge.
+   */
+  private final float[] curveOffsetFrac = new float[] {0f, 0f};
+
+  /**
+   * Tangential (along-the-chord) counterpart of {@link #curveOffsetFrac}: the SIGNED offset of the
+   * curve handle along the chord direction (positive towards the second corner, e.g. TL→TR for the
+   * top edge), normalized by the chord length. {@code 0} keeps the handle's on-curve parameter at
+   * {@code t = 0.5} (a symmetric curve); a non-zero value shifts the curve's peak off-center to
+   * match an asymmetric page curl. Clamped to ±{@link #CURVE_MAX_TANGENT_FRAC}.
+   */
+  private final float[] curveTangentFrac = new float[] {0f, 0f};
+
+  /** Index of the actively dragged curve handle (0=top, 1=bottom) or -1. Curved mode only. */
+  private int activeCurveHandleIndex = -1;
+
+  private Paint curveHandlePaint; // Paint for the curve midpoint handles (curved mode)
 
   // === Pan/Zoom view transform (Phase 2 step 1, see docs/edge_drag_pan_zoom_concept.md §4.1) ===
   /**
@@ -341,6 +387,21 @@ public class TrapezoidSelectionView extends View {
   /** True iff the Pan/Zoom transform is at identity (no zoom, no pan). */
   public boolean isViewTransformIdentity() {
     return viewTransform.isIdentity();
+  }
+
+  /**
+   * Resets the Pan/Zoom transform to identity, e.g. before showing a full-image live preview (Issue
+   * #91, Phase 4 perspective-depth slider) that must not be mapped through a stale zoom matrix
+   * sized for a differently-shaped bitmap. No-op if already at identity. Publishes the change via
+   * {@link #setOnViewTransformChangedListener} like every other Pan/Zoom mutation, so the
+   * underlying {@code ImageView}'s render matrix is kept in sync.
+   */
+  public void resetViewTransform() {
+    if (viewTransform.isIdentity()) return;
+    viewTransform.reset();
+    syncViewMatrixFromTransform();
+    notifyViewTransformChanged();
+    invalidate();
   }
 
   private void notifyViewTransformChanged() {
@@ -898,14 +959,15 @@ public class TrapezoidSelectionView extends View {
     backgroundPaint.setStyle(Paint.Style.FILL);
     backgroundPaint.setAntiAlias(true);
 
-    // Initialize the hint text paint
+    // Initialize the drag-hint text paint (only shown while a corner/edge is actively dragged;
+    // see drawUserGuidance()).
     hintPaint = new Paint();
     hintPaint.setColor(Color.WHITE);
     hintPaint.setTextSize(40); // Large text size for visibility
     hintPaint.setTextAlign(Paint.Align.CENTER);
     hintPaint.setAntiAlias(true);
 
-    // Initialize the hint background paint
+    // Initialize the drag-hint background paint
     hintBackgroundPaint = new Paint();
     hintBackgroundPaint.setColor(Color.argb(180, 0, 0, 0)); // Semi-transparent black
     hintBackgroundPaint.setStyle(Paint.Style.FILL);
@@ -918,6 +980,14 @@ public class TrapezoidSelectionView extends View {
     edgeHandlePaint.setStyle(Paint.Style.FILL);
     edgeHandlePaint.setAntiAlias(true);
     edgeHandlePaint.setShadowLayer(4.0f, 2.0f, 2.0f, Color.BLACK);
+
+    // Curve midpoint handle paint (Issue #91): filled cyan circle, visually distinct from the
+    // orange corner handles and the orange edge midpoint handles.
+    curveHandlePaint = new Paint();
+    curveHandlePaint.setColor(Color.rgb(0, 200, 255));
+    curveHandlePaint.setStyle(Paint.Style.FILL);
+    curveHandlePaint.setAntiAlias(true);
+    curveHandlePaint.setShadowLayer(4.0f, 2.0f, 2.0f, Color.BLACK);
 
     // Active edge paint: bright yellow stroke drawn on top of the trapezoid outline while an
     // edge is being translated (parallel drag).
@@ -2102,6 +2172,7 @@ public class TrapezoidSelectionView extends View {
         Log.w(TAG, "Detected quad cannot be validated without a reference bitmap");
         return null;
       }
+      clampImageQuadToBounds(imgCorners, refBmp.getWidth(), refBmp.getHeight());
       if (!isValidImageQuad(imgCorners, refBmp.getWidth(), refBmp.getHeight())) {
         if (detectionSource == de.schliweb.makeacopy.ml.corners.Source.DOCQUAD) {
           Log.w(TAG, "DocQuad quad is invalid or degenerate — trying OpenCV fallback directly");
@@ -2171,12 +2242,14 @@ public class TrapezoidSelectionView extends View {
   @Nullable
   private org.opencv.core.Point[] detectBestCropCorners(Bitmap work, float scaleToOrig) {
     org.opencv.core.Point[] docQuadCorners = null;
+    Double docQuadConfidence = null;
     try {
       DetectionResult docQuadResult =
-          new de.schliweb.makeacopy.ml.corners.DocQuadDetector(docQuadOrtRunner)
+          de.schliweb.makeacopy.ml.corners.CornerDetectorFactory.docQuadForCrop(docQuadOrtRunner)
               .detect(work, getContext());
       if (docQuadResult != null && docQuadResult.success) {
         docQuadCorners = pointsFromDetectionResult(docQuadResult);
+        docQuadConfidence = docQuadResult.confidence;
         scaleImageQuadToOriginal(docQuadCorners, scaleToOrig);
       }
     } catch (Throwable t) {
@@ -2199,11 +2272,53 @@ public class TrapezoidSelectionView extends View {
 
     Bitmap refBmp = imageBitmap != null ? imageBitmap : work;
     if (refBmp == null) return null;
-    boolean docValid = isValidImageQuad(docQuadCorners, refBmp.getWidth(), refBmp.getHeight());
-    boolean openCvValid = isValidImageQuad(openCvCorners, refBmp.getWidth(), refBmp.getHeight());
+    return chooseBestCropCorners(
+        docQuadCorners,
+        docQuadConfidence,
+        openCvCorners,
+        openCvFromHough,
+        refBmp.getWidth(),
+        refBmp.getHeight());
+  }
+
+  /**
+   * DocQuad confidence (peak probability × corner/mask agreement) from which its quad is used
+   * without consulting the shape comparison. {@link #scoreImageQuad} is a shape prior only and
+   * systematically prefers "nicer" OpenCV quads over correct but tilted or perspective DocQuad
+   * results; measured on real photos, OpenCV picks made by shape were wrong far more often than
+   * right, while a DocQuad result was almost never beaten by OpenCV. The value depends on the
+   * model's confidence distribution: with the rotation-augmented model the shape comparison only
+   * helps when DocQuad has next to no confidence (re-check after a model change, see
+   * training/EVALUATION.md).
+   */
+  static final double DOCQUAD_TRUSTED_CONFIDENCE = 0.1;
+
+  /**
+   * Best-of policy between the DocQuad and the OpenCV candidate (both in original image
+   * coordinates, TL/TR/BR/BL). A DocQuad result with confidence ≥ {@link
+   * #DOCQUAD_TRUSTED_CONFIDENCE} wins outright; otherwise DocQuad is preferred unless OpenCV leads
+   * by a margin that depends on how trustworthy the OpenCV path was (contour vs. Hough fallback).
+   * Returns {@code null} when neither candidate is a valid image quad. The DocQuad candidate is
+   * clamped in place.
+   */
+  @Nullable
+  static org.opencv.core.Point[] chooseBestCropCorners(
+      @Nullable org.opencv.core.Point[] docQuadCorners,
+      @Nullable Double docQuadConfidence,
+      @Nullable org.opencv.core.Point[] openCvCorners,
+      boolean openCvFromHough,
+      int imgW,
+      int imgH) {
+    clampImageQuadToBounds(docQuadCorners, imgW, imgH);
+    boolean docValid = isValidImageQuad(docQuadCorners, imgW, imgH);
+    boolean openCvValid = isValidImageQuad(openCvCorners, imgW, imgH);
+    if (docValid && docQuadConfidence != null && docQuadConfidence >= DOCQUAD_TRUSTED_CONFIDENCE) {
+      Log.i(TAG, "Best-of crop corners: using DocQuad (confidence " + docQuadConfidence + ")");
+      return docQuadCorners;
+    }
     if (docValid && openCvValid) {
-      double docScore = scoreImageQuad(docQuadCorners, refBmp.getWidth(), refBmp.getHeight());
-      double openCvScore = scoreImageQuad(openCvCorners, refBmp.getWidth(), refBmp.getHeight());
+      double docScore = scoreImageQuad(docQuadCorners, imgW, imgH);
+      double openCvScore = scoreImageQuad(openCvCorners, imgW, imgH);
       double requiredOpenCvLead = openCvFromHough && docScore >= 0.55 ? 0.35 : 0.03;
       if (openCvFromHough && docScore >= 0.70) {
         requiredOpenCvLead = 0.50;
@@ -2245,7 +2360,7 @@ public class TrapezoidSelectionView extends View {
   }
 
   @Nullable
-  private static org.opencv.core.Point[] pointsFromDetectionResult(@Nullable DetectionResult r) {
+  static org.opencv.core.Point[] pointsFromDetectionResult(@Nullable DetectionResult r) {
     if (r == null || r.cornersOriginalTLTRBRBL == null || r.cornersOriginalTLTRBRBL.length != 4) {
       return null;
     }
@@ -2261,8 +2376,7 @@ public class TrapezoidSelectionView extends View {
     return points;
   }
 
-  private static void scaleImageQuadToOriginal(
-      @Nullable org.opencv.core.Point[] quad, float scaleToOrig) {
+  static void scaleImageQuadToOriginal(@Nullable org.opencv.core.Point[] quad, float scaleToOrig) {
     if (quad == null || scaleToOrig >= 1f) return;
     double inv = 1.0 / scaleToOrig;
     for (org.opencv.core.Point p : quad) {
@@ -2270,6 +2384,22 @@ public class TrapezoidSelectionView extends View {
         p.x *= inv;
         p.y *= inv;
       }
+    }
+  }
+
+  /**
+   * Clamps all finite corners of {@code quad} into the image rectangle {@code [0,imgW]×[0,imgH]}
+   * (in place). DocQuad tolerates corners slightly outside the frame (heatmap peak inside the
+   * letterbox padding when the document fills the frame or a corner is cut off), whereas {@link
+   * #isValidImageQuad} is strict; without clamping such a detection would be discarded entirely.
+   * Non-finite coordinates are left untouched so that validation still rejects them.
+   */
+  static void clampImageQuadToBounds(@Nullable org.opencv.core.Point[] quad, int imgW, int imgH) {
+    if (quad == null || imgW <= 0 || imgH <= 0) return;
+    for (org.opencv.core.Point p : quad) {
+      if (p == null) continue;
+      if (Double.isFinite(p.x)) p.x = Math.max(0.0, Math.min(imgW, p.x));
+      if (Double.isFinite(p.y)) p.y = Math.max(0.0, Math.min(imgH, p.y));
     }
   }
 
@@ -3123,27 +3253,37 @@ public class TrapezoidSelectionView extends View {
     // outline correctly reflects the subdivided polygon (e.g. 0→4→1 instead of 0→1).
     drawPath.reset();
     int dpw = getWidth(), dph = getHeight();
-    // Edge 0: TL→topInserted[0..n]→TR
     drawPath.moveTo(corners[0].x, corners[0].y);
-    for (float[] rel : topInserted) {
-      PointF p = relativeToAbsolute(rel[0], rel[1], dpw, dph);
-      drawPath.lineTo(p.x, p.y);
+    if (curvedMode && topInserted.isEmpty()) {
+      PointF topMid = computeCurveHandle(0);
+      float cx = 2f * topMid.x - 0.5f * (corners[0].x + corners[1].x);
+      float cy = 2f * topMid.y - 0.5f * (corners[0].y + corners[1].y);
+      drawPath.quadTo(cx, cy, corners[1].x, corners[1].y);
+    } else {
+      for (float[] rel : topInserted) {
+        PointF p = relativeToAbsolute(rel[0], rel[1], dpw, dph);
+        drawPath.lineTo(p.x, p.y);
+      }
+      drawPath.lineTo(corners[1].x, corners[1].y);
     }
-    drawPath.lineTo(corners[1].x, corners[1].y);
-    // Edge 1: TR→rightInserted[0..n]→BR
     for (float[] rel : rightInserted) {
       PointF p = relativeToAbsolute(rel[0], rel[1], dpw, dph);
       drawPath.lineTo(p.x, p.y);
     }
     drawPath.lineTo(corners[2].x, corners[2].y);
-    // Edge 2: BR→bottomInserted[n..0]→BL (reversed; list is sorted L→R, edge goes R→L)
-    for (int k = bottomInserted.size() - 1; k >= 0; k--) {
-      float[] rel = bottomInserted.get(k);
-      PointF p = relativeToAbsolute(rel[0], rel[1], dpw, dph);
-      drawPath.lineTo(p.x, p.y);
+    if (curvedMode && bottomInserted.isEmpty()) {
+      PointF bottomMid = computeCurveHandle(1);
+      float cx = 2f * bottomMid.x - 0.5f * (corners[2].x + corners[3].x);
+      float cy = 2f * bottomMid.y - 0.5f * (corners[2].y + corners[3].y);
+      drawPath.quadTo(cx, cy, corners[3].x, corners[3].y);
+    } else {
+      for (int k = bottomInserted.size() - 1; k >= 0; k--) {
+        float[] rel = bottomInserted.get(k);
+        PointF p = relativeToAbsolute(rel[0], rel[1], dpw, dph);
+        drawPath.lineTo(p.x, p.y);
+      }
+      drawPath.lineTo(corners[3].x, corners[3].y);
     }
-    drawPath.lineTo(corners[3].x, corners[3].y);
-    // Edge 3: BL→leftInserted[n..0]→TL (reversed; list is sorted T→B, edge goes B→T)
     for (int k = leftInserted.size() - 1; k >= 0; k--) {
       float[] rel = leftInserted.get(k);
       PointF p = relativeToAbsolute(rel[0], rel[1], dpw, dph);
@@ -3267,6 +3407,16 @@ public class TrapezoidSelectionView extends View {
 
     // White dashed snap-axis rails while an angle snap is engaged (all snap modes).
     drawSnapRails(canvas);
+
+    // Draw the curve midpoint handles (Issue #91) as filled circles, visually distinct from the
+    // polygon and edge handles.
+    if (curvedMode) {
+      for (int i = 0; i < 2; i++) {
+        PointF m = computeCurveHandle(i);
+        Paint p = (i == activeCurveHandleIndex) ? activePaint : curveHandlePaint;
+        canvas.drawCircle(m.x, m.y, CURVE_HANDLE_RADIUS, p);
+      }
+    }
 
     // In COLUMNAR_SPLIT mode: skip outer corner handles and standard edge midpoint handles.
     // In SCALE_EDGES mode: draw midpoint handles on all edges (outer + inner).
@@ -3486,7 +3636,9 @@ public class TrapezoidSelectionView extends View {
       }
     }
 
-    // Draw user guidance hints
+    // Drag hints: only shown while a corner or edge is actively being dragged (see
+    // drawUserGuidance()); the idle-state "start" hint was removed as visually distracting,
+    // since binding.textCrop already gives a persistent, localized instruction.
     drawUserGuidance(canvas);
 
     // Debug overlay (image rect + exclusion rects + hit areas)
@@ -3567,36 +3719,58 @@ public class TrapezoidSelectionView extends View {
     return (int) (dp * d + 0.5f);
   }
 
+  /**
+   * Draws a short hint describing the corner/edge currently being dragged (e.g. "Drag to move top
+   * edge"), positioned opposite the active handle so the finger does not cover it. Shown only while
+   * a drag is in progress — there is deliberately no hint in the idle state, since {@code
+   * binding.textCrop} already gives a persistent, localized instruction and a canvas-drawn "start"
+   * hint here was found visually distracting.
+   */
   private void drawUserGuidance(Canvas canvas) {
     int width = getWidth();
     int height = getHeight();
-
-    // Don't draw hints if dimensions are invalid
     if (width <= 0 || height <= 0) {
       return;
     }
 
-    // Determine the hint to show based on the current state
     String hint;
     float hintY;
 
-    if (activeEdgeIndex != -1) {
+    if (activeCurveHandleIndex != -1) {
+      // Show a hint while a curve handle (Issue #91) is being dragged. The handle now moves in
+      // two dimensions (see updateCurveHandleFromTouch()): perpendicular to the edge adjusts the
+      // curve's strength, along the edge shifts its peak off-center.
+      hint =
+          getContext()
+              .getString(
+                  activeCurveHandleIndex == 0
+                      ? R.string.crop_hint_drag_curve_top
+                      : R.string.crop_hint_drag_curve_bottom);
+      // Place hint opposite to the active handle so the finger does not cover it.
+      if (activeCurveHandleIndex == 0) { // top curve handle → hint near bottom
+        int baseBottomOffset = Math.max(100, bottomUiInsetPx + dp(getContext(), 12));
+        hintY = height - baseBottomOffset;
+      } else { // bottom curve handle → hint near top
+        hintY = 100;
+      }
+      drawHintText(canvas, hint, width / 2f, hintY);
+    } else if (activeEdgeIndex != -1) {
       // Show edge-specific hint while a line/edge is being translated in parallel.
       switch (activeEdgeIndex) {
         case 0:
-          hint = "Drag to move top edge";
+          hint = getContext().getString(R.string.crop_hint_drag_edge_top);
           break;
         case 1:
-          hint = "Drag to move right edge";
+          hint = getContext().getString(R.string.crop_hint_drag_edge_right);
           break;
         case 2:
-          hint = "Drag to move bottom edge";
+          hint = getContext().getString(R.string.crop_hint_drag_edge_bottom);
           break;
         case 3:
-          hint = "Drag to move left edge";
+          hint = getContext().getString(R.string.crop_hint_drag_edge_left);
           break;
         default:
-          hint = "Drag edges to adjust document selection";
+          hint = getContext().getString(R.string.crop_hint_drag_edge_generic);
           break;
       }
       // Place hint opposite to the active edge so the finger does not cover it.
@@ -3614,23 +3788,21 @@ public class TrapezoidSelectionView extends View {
       // Show corner-specific hints when a corner is being dragged
       switch (activeCornerIndex) {
         case 0: // Top-left
-          hint = "Drag to adjust top-left corner";
+          hint = getContext().getString(R.string.crop_hint_drag_corner_top_left);
           break;
         case 1: // Top-right
-          hint = "Drag to adjust top-right corner";
+          hint = getContext().getString(R.string.crop_hint_drag_corner_top_right);
           break;
         case 2: // Bottom-right
-          hint = "Drag to adjust bottom-right corner";
+          hint = getContext().getString(R.string.crop_hint_drag_corner_bottom_right);
           break;
         case 3: // Bottom-left
-          hint = "Drag to adjust bottom-left corner";
+          hint = getContext().getString(R.string.crop_hint_drag_corner_bottom_left);
           break;
         default:
-          hint = "Drag corners to adjust document selection";
+          hint = getContext().getString(R.string.crop_hint_drag_corner_generic);
           break;
       }
-
-      // Determine position based on which corner is active
 
       // Position hint at the bottom of the screen for top corners
       // and at the top of the screen for bottom corners
@@ -3641,30 +3813,7 @@ public class TrapezoidSelectionView extends View {
         hintY = 100; // Position near top
       }
 
-      // Draw the hint
       drawHintText(canvas, hint, width / 2f, hintY);
-
-    } else {
-      // No corner is active, show general guidance
-
-      // Check if the trapezoid is close to a rectangle
-      boolean isNearlyRectangular = isNearlyRectangular();
-
-      if (isNearlyRectangular) {
-        hint = "Drag corners or edges to match document";
-      } else {
-        hint = "Drag corners or edges to fine-tune selection";
-      }
-
-      // Position the hint at the bottom of the screen, considering bottom UI inset
-      int baseBottomOffset = Math.max(100, bottomUiInsetPx + dp(getContext(), 12));
-      hintY = height - baseBottomOffset;
-
-      // Draw the hint
-      drawHintText(canvas, hint, width / 2, hintY);
-
-      // Draw indicators for corners that might need adjustment
-      highlightCornersNeedingAdjustment(canvas);
     }
   }
 
@@ -3695,70 +3844,6 @@ public class TrapezoidSelectionView extends View {
 
     // Draw text
     canvas.drawText(text, x, y, hintPaint);
-  }
-
-  /**
-   * Highlights corners that might need adjustment based on the trapezoid shape
-   *
-   * @param canvas Canvas to draw on
-   */
-  private void highlightCornersNeedingAdjustment(Canvas canvas) {
-    // This is a simplified implementation that highlights corners
-    // that are too close to each other or to the edges
-
-    int width = getWidth();
-    int height = getHeight();
-
-    // Minimum distance from edges (5% of dimension)
-    float minEdgeDistance = Math.min(width, height) * 0.05f;
-
-    // Check each corner
-    for (int i = 0; i < 4; i++) {
-      boolean needsAdjustment =
-          corners[i].x < minEdgeDistance
-              || corners[i].x > width - minEdgeDistance
-              || corners[i].y < minEdgeDistance
-              || corners[i].y > height - minEdgeDistance;
-
-      // Check if too close to edges
-
-      // If corner needs adjustment, highlight it
-      if (needsAdjustment) {
-        Paint highlightPaint = new Paint();
-        highlightPaint.setColor(Color.YELLOW);
-        highlightPaint.setStrokeWidth(3);
-        highlightPaint.setStyle(Paint.Style.STROKE);
-        highlightPaint.setAntiAlias(true);
-
-        // Draw a pulsating circle
-        long time = System.currentTimeMillis() % 1000;
-        float pulseRadius = CORNER_RADIUS + 5 + (float) (Math.sin(time / 1000.0 * 2 * Math.PI) * 5);
-
-        canvas.drawCircle(corners[i].x, corners[i].y, pulseRadius, highlightPaint);
-      }
-    }
-  }
-
-  /**
-   * Checks if the trapezoid is nearly rectangular
-   *
-   * @return true if the trapezoid is nearly rectangular, false otherwise
-   */
-  private boolean isNearlyRectangular() {
-    // Calculate slopes of the top and bottom edges
-    double topSlope =
-        Math.abs((corners[1].y - corners[0].y) / (corners[1].x - corners[0].x + 0.0001));
-    double bottomSlope =
-        Math.abs((corners[2].y - corners[3].y) / (corners[2].x - corners[3].x + 0.0001));
-
-    // Calculate slopes of the left and right edges
-    double leftSlope =
-        Math.abs((corners[3].y - corners[0].y) / (corners[3].x - corners[0].x + 0.0001));
-    double rightSlope =
-        Math.abs((corners[2].y - corners[1].y) / (corners[2].x - corners[1].x + 0.0001));
-
-    // Check if the slopes are similar (indicating a rectangle)
-    return Math.abs(topSlope - bottomSlope) < 0.1 && Math.abs(leftSlope - rightSlope) < 0.1;
   }
 
   @Override
@@ -3836,6 +3921,30 @@ public class TrapezoidSelectionView extends View {
                   + ", rawY="
                   + event.getRawY());
         }
+        // Curved mode (Issue #91): check the two curve midpoint handles first so they win over
+        // the underlying top/bottom edge hit areas.
+        if (curvedMode) {
+          int curveIdx = findCurveHandleIndex(x, y);
+          if (curveIdx != -1) {
+            activeCurveHandleIndex = curveIdx;
+            userHasEdited = true;
+            isUserAdjusting = true;
+            cancelAdjustIdle();
+            try {
+              getParent().requestDisallowInterceptTouchEvent(true);
+            } catch (Throwable ignore) {
+              // Best-effort; failure is non-critical
+            }
+            updateSystemGestureExclusion();
+            notifyDragStateChanged(true);
+            invalidate();
+            if (debugLogsEnabled) {
+              Log.d(TAG, "ACTION_DOWN curve handle hit, index=" + curveIdx);
+            }
+            return true;
+          }
+        }
+
         // Check if a corner was touched
         activeCornerIndex = findCornerIndex(x, y);
         if (activeCornerIndex != -1) {
@@ -4226,6 +4335,20 @@ public class TrapezoidSelectionView extends View {
                     + (isEdgeGlide ? " [edge-glide]" : ""));
           }
 
+          invalidate();
+          return true;
+        }
+
+        // Curved mode (Issue #91): drag the active curve midpoint handle along the chord normal.
+        if (activeCurveHandleIndex != -1) {
+          isUserAdjusting = true;
+          cancelAdjustIdle();
+          try {
+            getParent().requestDisallowInterceptTouchEvent(true);
+          } catch (Throwable ignore) {
+            // Best-effort
+          }
+          updateCurveHandleFromTouch(activeCurveHandleIndex, x, y);
           invalidate();
           return true;
         }
@@ -4794,6 +4917,8 @@ public class TrapezoidSelectionView extends View {
         activeCornerIndex = -1;
         // Reset edge-drag state
         activeEdgeIndex = -1;
+        // Reset curve-handle drag state (Issue #91)
+        activeCurveHandleIndex = -1;
         // Reset inserted-vertex drag state
         activeInsertedVertexId = -1;
         // Reset inner-edge midpoint translate state (STANDARD mode)
@@ -5314,6 +5439,185 @@ public class TrapezoidSelectionView extends View {
       points[i] = new Point(corners[i].x, corners[i].y);
     }
     return points;
+  }
+
+  /**
+   * Enables or disables curved mode (Issue #91). When enabling, the two curve handles start at the
+   * straight-edge midpoints (zero curvature); when disabling, any curvature is discarded so the
+   * edges are rendered straight again.
+   *
+   * @param enabled {@code true} to activate curved mode
+   */
+  public void setCurvedMode(boolean enabled) {
+    if (this.curvedMode == enabled) return;
+    this.curvedMode = enabled;
+    // Reset curvature on every mode change: entering starts at the straight midpoints, leaving
+    // discards the curvature so a later re-enable starts fresh as well.
+    curveOffsetFrac[0] = 0f;
+    curveOffsetFrac[1] = 0f;
+    curveTangentFrac[0] = 0f;
+    curveTangentFrac[1] = 0f;
+    activeCurveHandleIndex = -1;
+    Log.d(TAG, "setCurvedMode: " + enabled);
+    invalidate();
+  }
+
+  /** Returns whether curved mode (Issue #91) is currently active. */
+  public boolean isCurvedMode() {
+    return curvedMode;
+  }
+
+  /**
+   * Returns the two on-curve midpoints (t=0.5) of the top and bottom edge in the same VIEW
+   * coordinate space as {@link #getCorners()}, so the host fragment can reuse {@link
+   * CoordinateTransformUtils#transformViewToImageCoordinates} unchanged.
+   *
+   * @return array {topMid, bottomMid} as OpenCV points in view coordinates
+   */
+  public Point[] getCurveMidpointsViewCoords() {
+    PointF top = computeCurveHandle(0);
+    PointF bottom = computeCurveHandle(1);
+    return new Point[] {new Point(top.x, top.y), new Point(bottom.x, bottom.y)};
+  }
+
+  /**
+   * Sets the curvature of the top and bottom edge programmatically (Issue #91, Phase 2: automatic
+   * initial curve estimation). Each value is the signed perpendicular offset of the on-curve
+   * midpoint (t=0.5) from the straight chord midpoint, normalized by the chord length, and is
+   * clamped to ±{@link #CURVE_MAX_OFFSET_FRAC}.
+   *
+   * <p>Sign convention: a POSITIVE value moves the handle along the chord's unit normal {@code
+   * (-dy, dx)/len} (see {@link #computeCurveHandle(int)}), i.e. the chord direction rotated +90° in
+   * screen coordinates (x right, y down). This is IDENTICAL to the convention of {@code
+   * OpenCVUtils.estimateDewarpCurveOffsets}: for the left-to-right top edge (TL→TR) a positive
+   * value bends the edge downwards / towards the page interior, and for the bottom edge (BL→BR,
+   * corners 3→2) a positive value also bends downwards in image space. Values from the estimator
+   * can therefore be passed through unchanged.
+   *
+   * @param topFrac signed offset fraction for the top edge (corners 0→1)
+   * @param bottomFrac signed offset fraction for the bottom edge (corners 3→2)
+   */
+  public void setCurveOffsetFractions(double topFrac, double bottomFrac) {
+    curveOffsetFrac[0] =
+        Math.max(-CURVE_MAX_OFFSET_FRAC, Math.min(CURVE_MAX_OFFSET_FRAC, (float) topFrac));
+    curveOffsetFrac[1] =
+        Math.max(-CURVE_MAX_OFFSET_FRAC, Math.min(CURVE_MAX_OFFSET_FRAC, (float) bottomFrac));
+    Log.d(
+        TAG,
+        "setCurveOffsetFractions: top=" + curveOffsetFrac[0] + ", bottom=" + curveOffsetFrac[1]);
+    invalidate();
+  }
+
+  /**
+   * Computes the current on-curve handle position of the top ({@code which == 0}) or bottom ({@code
+   * which == 1}) edge. The position is derived from the corners on every call: chord midpoint plus
+   * {@link #curveOffsetFrac} times the chord length along the chord's unit normal, plus {@link
+   * #curveTangentFrac} times the chord length along the chord's unit tangent (the on-curve
+   * parameter is {@code t = 0.5} only while the tangential offset is zero).
+   *
+   * @param which 0 for the top edge (corners 0→1), 1 for the bottom edge (corners 3→2)
+   * @return the handle position in local (unscaled) view coordinates
+   */
+  private PointF computeCurveHandle(int which) {
+    int a = (which == 0) ? 0 : 3;
+    int b = (which == 0) ? 1 : 2;
+    float mx = 0.5f * (corners[a].x + corners[b].x);
+    float my = 0.5f * (corners[a].y + corners[b].y);
+    float dx = corners[b].x - corners[a].x;
+    float dy = corners[b].y - corners[a].y;
+    float len = (float) Math.hypot(dx, dy);
+    if (len < 1e-3f) {
+      return new PointF(mx, my);
+    }
+    // Unit normal of the chord; the sign of curveOffsetFrac selects the side.
+    float nx = -dy / len;
+    float ny = dx / len;
+    // Unit tangent of the chord (a→b direction); the sign of curveTangentFrac selects the side.
+    float ux = dx / len;
+    float uy = dy / len;
+    float t = curveOffsetFrac[which] * len;
+    float s = curveTangentFrac[which] * len;
+    return new PointF(mx + t * nx + s * ux, my + t * ny + s * uy);
+  }
+
+  /**
+   * Finds the curve handle (0=top, 1=bottom) under the given local touch point, or {@code -1} if
+   * none. Uses the same hit radius as the corner handles.
+   */
+  private int findCurveHandleIndex(float x, float y) {
+    for (int i = 0; i < 2; i++) {
+      PointF m = computeCurveHandle(i);
+      float dx = x - m.x;
+      float dy = y - m.y;
+      if (Math.sqrt(dx * dx + dy * dy) < CORNER_TOUCH_RADIUS) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Updates the curvature of the given edge from a touch position: the touch point is projected
+   * onto the chord's normal AND tangent through the chord midpoint. The normal component (curve
+   * strength) is clamped to {@link #CURVE_MAX_OFFSET_FRAC} and the tangent component (peak
+   * off-center shift) to {@link #CURVE_MAX_TANGENT_FRAC} of the chord length; the resulting handle
+   * position is then clamped to the view bounds (re-deriving both components from the clamped point
+   * so the stored fractions always match what gets drawn).
+   *
+   * @param which 0 for the top edge, 1 for the bottom edge
+   * @param x local touch X
+   * @param y local touch Y
+   */
+  private void updateCurveHandleFromTouch(int which, float x, float y) {
+    int a = (which == 0) ? 0 : 3;
+    int b = (which == 0) ? 1 : 2;
+    float mx = 0.5f * (corners[a].x + corners[b].x);
+    float my = 0.5f * (corners[a].y + corners[b].y);
+    float dx = corners[b].x - corners[a].x;
+    float dy = corners[b].y - corners[a].y;
+    float len = (float) Math.hypot(dx, dy);
+    if (len < 1e-3f) return;
+    float nx = -dy / len;
+    float ny = dx / len;
+    float ux = dx / len;
+    float uy = dy / len;
+    // Signed perpendicular (t) and tangential (s) offset of the touch from the chord midpoint.
+    float ox = x - mx;
+    float oy = y - my;
+    float t = ox * nx + oy * ny;
+    float s = ox * ux + oy * uy;
+    float maxT = CURVE_MAX_OFFSET_FRAC * len;
+    float maxS = CURVE_MAX_TANGENT_FRAC * len;
+    t = Math.max(-maxT, Math.min(maxT, t));
+    s = Math.max(-maxS, Math.min(maxS, s));
+    // Constrain the handle to the view bounds. The (normal, tangent) basis is orthonormal, so a
+    // plain rectangle clamp of the resulting point can be re-projected back onto it exactly.
+    int w = getWidth();
+    int h = getHeight();
+    if (w > 0 && h > 0) {
+      float hx = mx + t * nx + s * ux;
+      float hy = my + t * ny + s * uy;
+      float chx = Math.max(0f, Math.min((float) w, hx));
+      float chy = Math.max(0f, Math.min((float) h, hy));
+      if (chx != hx || chy != hy) {
+        float cox = chx - mx;
+        float coy = chy - my;
+        t = cox * nx + coy * ny;
+        s = cox * ux + coy * uy;
+      }
+    }
+    curveOffsetFrac[which] = t / len;
+    curveTangentFrac[which] = s / len;
+    if (debugLogsEnabled) {
+      Log.d(
+          TAG,
+          "updateCurveHandleFromTouch: which="
+              + which
+              + ", normalFrac="
+              + curveOffsetFrac[which]
+              + ", tangentFrac="
+              + curveTangentFrac[which]);
+    }
   }
 
   /**

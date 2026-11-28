@@ -16,6 +16,7 @@ android {
         targetSdk = 36
         versionCode 20500
         versionName "2.5.0"
+        manifestPlaceholders = [appLabel: "@string/app_name", launcherIcon: "@mipmap/ic_launcher"]
 
         // Use default AndroidX test runner
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -77,6 +78,19 @@ android {
                 signingConfig signingConfigs.release
             }
         }
+        debug {
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            manifestPlaceholders = [appLabel: ":MakeACopy", launcherIcon: "@mipmap/ic_launcher_dev"]
+        }
+        profile {
+            initWith release
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            manifestPlaceholders = [appLabel: ":MakeACopy", launcherIcon: "@mipmap/ic_launcher_dev"]
+            signingConfig = signingConfigs.debug
+            matchingFallbacks = ["release"]
+        }
     }
 
     splits {
@@ -118,8 +132,10 @@ android {
             ]
             jniLibs.srcDirs = ['src/main/jniLibs']
         }
-        // Add test assets only for debug builds (instrumented tests)
+        profile.res.srcDir("src/devBranding/res")
         debug {
+            res.srcDir("src/devBranding/res")
+            // Add test assets only for debug instrumented tests.
             assets.srcDirs += [
                     layout.buildDirectory.dir("generated/assets/test_assets").get().asFile
             ]
